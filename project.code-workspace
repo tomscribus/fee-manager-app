@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"path": "../project"
+		},
+		{
+			"path": "../rule-engine"
+		},
+		{
+			"path": "."
+		}
+	]
+}
