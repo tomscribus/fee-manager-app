@@ -1,3 +1,5 @@
+import { authHeaders, API_ORIGIN } from './http';
+
 export type CrmUser = {
   id:        number;
   user_name: string;
@@ -9,7 +11,7 @@ export type CommerciauxResponse = {
 };
 
 export async function getCommerciaux(): Promise<CommerciauxResponse> {
-  const res = await fetch('/api/commerciaux');
+  const res = await fetch(`${API_ORIGIN}/api/commerciaux`, { headers: authHeaders() });
   if (!res.ok) throw new Error('Erreur chargement commerciaux');
   return res.json();
 }

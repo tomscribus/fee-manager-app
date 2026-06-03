@@ -2,36 +2,36 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   getDataSources, createDataSource, updateDataSource, deleteDataSource, introspectDataSource, fetchFieldValues,
-  type DataSource, type DataSourceProperty, type CreateDataSourcePayload,
+  type DataSource, type DataSourceProperty, type RoleFilter, type CreateDataSourcePayload,
 } from '../api/datasources';
 
 const EMPTY_FORM: CreateDataSourcePayload = {
-  name: '',
-  url: '',
-  method: 'GET',
-  headers: {},
-  properties: [],
-  isRoot: false,
-  isGlobal: false,
-  parentDsId: null,
+  name:        '',
+  url:         '',
+  method:      'GET',
+  headers:     {},
+  properties:  [],
+  roleFilters: [],
 };
-
-
 
 type DiscoveredProp = DataSourceProperty & { checked: boolean };
 
-function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
-  initial: CreateDataSourcePayload;
-  allSources: DataSource[];
+function DataSourceForm({ initial, editingId, onSave, onCancel }: {
+  initial:   CreateDataSourcePayload;
   editingId: number | 'new';
-  onSave: (payload: CreateDataSourcePayload) => Promise<void>;
-  onCancel: () => void;
+  onSave:    (payload: CreateDataSourcePayload) => Promise<void>;
+  onCancel:  () => void;
 }) {
-  const [form, setForm] = useState<CreateDataSourcePayload>(initial);
-  const [saving, setSaving] = useState(false);
-  const [fetching, setFetching] = useState(false);
+  const [form, setForm]           = useState<CreateDataSourcePayload>(initial);
+  const [saving, setSaving]       = useState(false);
+  const [fetching, setFetching]   = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [loadingField, setLoadingField] = useState<string | null>(null);
+  const [discovered, setDiscovered] = useState<DiscoveredProp[] | null>(
+    initial.properties.length > 0
+      ? initial.properties.map(p => ({ ...p, checked: true }))
+      : null
+  );
 
   async function handleLoadValues(fieldName: string) {
     if (typeof editingId !== 'number') return;
@@ -39,23 +39,22 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
     try {
       const values = await fetchFieldValues(editingId, fieldName);
       setDiscovered(prev => prev!.map(p => p.name === fieldName ? { ...p, values } : p));
-    } catch { /* ignore */ } finally {
+    } catch { /* trop de valeurs ou erreur réseau — pas de dropdown */ } finally {
       setLoadingField(null);
     }
   }
-  const [discovered, setDiscovered] = useState<DiscoveredProp[] | null>(
-    initial.properties.length > 0
-      ? initial.properties.map(p => ({ ...p, checked: true }))
-      : null
-  );
 
   async function handleFetch() {
     if (!form.url) return;
     setFetching(true);
     setFetchError(null);
     try {
-      const props = await introspectDataSource({ url: form.url, method: 'GET', headers: {} });
-      // Preserve checked state for already-known props, check new ones by default
+      const props = await introspectDataSource({
+        url:          form.url,
+        method:       'GET',
+        headers:      {},
+        datasourceId: typeof editingId === 'number' ? editingId : undefined,
+      });
       const existingNames = new Set((discovered ?? []).filter(p => p.checked).map(p => p.name));
       setDiscovered(props.map(p => ({
         ...p,
@@ -66,6 +65,18 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
     } finally {
       setFetching(false);
     }
+  }
+
+  function addRoleFilter() {
+    setForm(f => ({ ...f, roleFilters: [...f.roleFilters, { role: '', urlParam: '', jwtClaim: '' }] }));
+  }
+
+  function updateRoleFilter(i: number, patch: Partial<RoleFilter>) {
+    setForm(f => ({ ...f, roleFilters: f.roleFilters.map((rf, j) => j === i ? { ...rf, ...patch } : rf) }));
+  }
+
+  function removeRoleFilter(i: number) {
+    setForm(f => ({ ...f, roleFilters: f.roleFilters.filter((_, j) => j !== i) }));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -83,24 +94,22 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
-      {/* Name + Method */}
       <div>
         <label className="block text-xs font-medium text-gray-500 mb-1">Nom de la ressource</label>
         <input
           required
-          placeholder="ex: Projet CRM"
+          placeholder="ex: Devis CRM"
           value={form.name}
           onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
           className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-400 bg-gray-50 focus:bg-white"
         />
       </div>
 
-      {/* URL */}
       <div>
         <label className="block text-xs font-medium text-gray-500 mb-1">URL de l'endpoint</label>
         <input
           required
-          placeholder="https://api.example.com/resource"
+          placeholder="https://api.example.com/estimates?created_by={commercial_id}"
           value={form.url}
           onChange={e => setForm(f => ({ ...f, url: e.target.value }))}
           className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-blue-400 bg-gray-50 focus:bg-white"
@@ -137,7 +146,6 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
 
         {discovered !== null && (
           <div className="border border-gray-200 rounded-xl overflow-hidden">
-            {/* Header */}
             <div className="grid grid-cols-[24px_1fr_1fr_80px_60px] gap-x-3 px-3 py-2 bg-gray-50 border-b border-gray-200">
               <span />
               <span className="text-xs font-medium text-gray-400">Champ</span>
@@ -145,7 +153,6 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
               <span className="text-xs font-medium text-gray-400">Type</span>
               <span className="text-xs font-medium text-gray-400">Valeurs</span>
             </div>
-            {/* Rows */}
             <div className="divide-y divide-gray-100 max-h-72 overflow-y-auto">
               {discovered.map((prop, i) => (
                 <div key={prop.name} className={`grid grid-cols-[24px_1fr_1fr_80px_60px] gap-x-3 items-center px-3 py-2 transition-colors ${prop.checked ? 'bg-white' : 'bg-gray-50 opacity-60'}`}>
@@ -184,7 +191,6 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
                 </div>
               ))}
             </div>
-            {/* Footer summary */}
             <div className="px-3 py-2 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
               <span className="text-xs text-gray-400">
                 {discovered.filter(p => p.checked).length} / {discovered.length} sélectionnées
@@ -210,68 +216,62 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
         )}
       </div>
 
-      {/* Parent DS selector */}
-      {(() => {
-        const candidates = allSources.filter(s => editingId === 'new' || s.id !== editingId);
-        return (
-          <div>
-            <label className="block text-xs font-medium text-gray-500 mb-1">Dépend de</label>
-            <select
-              value={form.parentDsId ?? ''}
-              onChange={e => {
-                const val = e.target.value ? Number(e.target.value) : null;
-                setForm(f => ({ ...f, parentDsId: val, isRoot: val != null ? false : f.isRoot }));
-              }}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-400 bg-gray-50 focus:bg-white"
-            >
-              <option value="">— Aucune (ressource indépendante)</option>
-              {candidates.map(s => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-            {form.parentDsId != null && (
-              <p className="text-xs text-gray-400 mt-1">
-                Le moteur itèrera les items de cette ressource pour chaque item parent. L'URL peut utiliser les champs du parent via <code className="font-mono bg-gray-100 px-1 rounded">{'{id}'}</code> etc.
-              </p>
-            )}
-          </div>
-        );
-      })()}
-
-      {/* Root / Global toggles — hidden when a parent is selected */}
-      {form.parentDsId == null && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setForm(f => ({ ...f, isRoot: !f.isRoot, isGlobal: false }))}
-              className={`relative inline-flex h-5 w-9 rounded-full border-2 border-transparent transition-colors ${form.isRoot ? 'bg-blue-500' : 'bg-gray-200'}`}
-            >
-              <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${form.isRoot ? 'translate-x-4' : 'translate-x-0'}`} />
-            </button>
-            <div>
-              <span className="text-sm font-medium text-gray-700">Ressource racine</span>
-              <p className="text-xs text-gray-400">Le moteur itère les items de cette ressource pour calculer les commissions.</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setForm(f => ({ ...f, isGlobal: !f.isGlobal, isRoot: false }))}
-              className={`relative inline-flex h-5 w-9 rounded-full border-2 border-transparent transition-colors ${form.isGlobal ? 'bg-purple-500' : 'bg-gray-200'}`}
-            >
-              <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform ${form.isGlobal ? 'translate-x-4' : 'translate-x-0'}`} />
-            </button>
-            <div>
-              <span className="text-sm font-medium text-gray-700">Contexte global</span>
-              <p className="text-xs text-gray-400">Fetché une seule fois par run. Ses champs sont disponibles dans toutes les conditions (ex : profil commercial).</p>
-            </div>
-          </div>
+      {/* Role filters */}
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <label className="text-xs font-medium text-gray-500">Filtres par rôle JWT</label>
+          <button
+            type="button"
+            onClick={addRoleFilter}
+            className="text-xs font-medium px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
+          >
+            + Ajouter
+          </button>
         </div>
-      )}
 
-      {/* Actions */}
+        {form.roleFilters.length === 0 ? (
+          <p className="text-xs text-gray-400 italic">Aucun filtre — l'URL est appelée telle quelle.</p>
+        ) : (
+          <div className="border border-gray-200 rounded-xl overflow-hidden">
+            <div className="grid grid-cols-[1fr_1fr_1fr_28px] gap-x-2 px-3 py-2 bg-gray-50 border-b border-gray-200">
+              <span className="text-xs font-medium text-gray-400">Rôle</span>
+              <span className="text-xs font-medium text-gray-400">Paramètre URL</span>
+              <span className="text-xs font-medium text-gray-400">Claim JWT</span>
+              <span />
+            </div>
+            <div className="divide-y divide-gray-100">
+              {form.roleFilters.map((rf, i) => (
+                <div key={i} className="grid grid-cols-[1fr_1fr_1fr_28px] gap-x-2 items-center px-3 py-2">
+                  <input
+                    placeholder="ex: affiliate"
+                    value={rf.role}
+                    onChange={e => updateRoleFilter(i, { role: e.target.value })}
+                    className="border border-gray-200 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-400 bg-transparent"
+                  />
+                  <input
+                    placeholder="ex: affiliate_id"
+                    value={rf.urlParam}
+                    onChange={e => updateRoleFilter(i, { urlParam: e.target.value })}
+                    className="border border-gray-200 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-400 bg-transparent"
+                  />
+                  <input
+                    placeholder="ex: id_affiliate"
+                    value={rf.jwtClaim}
+                    onChange={e => updateRoleFilter(i, { jwtClaim: e.target.value })}
+                    className="border border-gray-200 rounded px-2 py-1 text-xs font-mono focus:outline-none focus:border-blue-400 bg-transparent"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeRoleFilter(i)}
+                    className="text-gray-300 hover:text-red-400 transition-colors text-sm leading-none"
+                  >✕</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className="flex gap-2 pt-2 border-t border-gray-100">
         <button
           type="submit"
@@ -292,34 +292,19 @@ function DataSourceForm({ initial, allSources, editingId, onSave, onCancel }: {
   );
 }
 
-function DataSourceCard({ source, parentName, onEdit, onDelete }: {
-  source: DataSource;
-  parentName?: string;
-  onEdit: () => void;
+function DataSourceCard({ source, onEdit, onDelete }: {
+  source:   DataSource;
+  onEdit:   () => void;
   onDelete: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded]     = useState(false);
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-sm">
       <div className="p-4 flex items-start gap-4">
-        {/* Content */}
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="font-semibold text-gray-800">{source.name}</p>
-            {source.isRoot && (
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-700">racine</span>
-            )}
-            {source.isGlobal && (
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">global</span>
-            )}
-            {parentName && (
-              <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
-                ↳ {parentName}
-              </span>
-            )}
-          </div>
+          <p className="font-semibold text-gray-800">{source.name}</p>
           <p className="text-xs text-gray-400 font-mono truncate mt-0.5">{source.url}</p>
           <div className="flex items-center gap-3 mt-1.5">
             <span className="text-xs text-gray-400">
@@ -334,7 +319,6 @@ function DataSourceCard({ source, parentName, onEdit, onDelete }: {
           </div>
         </div>
 
-        {/* Actions */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={onEdit}
@@ -369,7 +353,6 @@ function DataSourceCard({ source, parentName, onEdit, onDelete }: {
         </div>
       </div>
 
-      {/* Expanded properties */}
       {expanded && source.properties.length > 0 && (
         <div className="border-t border-gray-100 px-4 py-3">
           <div className="grid grid-cols-3 gap-x-4 gap-y-1.5">
@@ -381,7 +364,7 @@ function DataSourceCard({ source, parentName, onEdit, onDelete }: {
                 <span key={`n${i}`} className="text-xs font-mono text-gray-600">{p.name}</span>
                 <span key={`l${i}`} className="text-xs text-gray-600">{p.label}</span>
                 <span key={`t${i}`} className={`text-xs font-medium ${
-                  p.type === 'number' ? 'text-amber-500' :
+                  p.type === 'number'  ? 'text-amber-500'  :
                   p.type === 'boolean' ? 'text-purple-500' :
                   'text-blue-500'
                 }`}>{p.type}</span>
@@ -437,10 +420,10 @@ export function DataSourcesPage() {
           )}
         </div>
         <p className="text-sm text-gray-400 mb-6">
-          Définissez des endpoints externes dont les propriétés seront disponibles comme champs dans les conditions des règles.
+          Définissez les endpoints dont les propriétés seront disponibles dans les conditions des règles.
+          Le moteur utilise l'endpoint <code className="font-mono bg-gray-100 px-1 rounded text-xs">/estimates</code> directement — la source ci-dessous sert uniquement de catalogue de champs.
         </p>
 
-        {/* Inline form — new or edit */}
         {editingId !== null && (
           <div className="bg-white rounded-xl border border-blue-200 shadow-sm p-5 mb-4">
             <h2 className="text-sm font-semibold text-gray-700 mb-4">
@@ -448,10 +431,9 @@ export function DataSourcesPage() {
             </h2>
             <DataSourceForm
               initial={editingSource
-                ? { name: editingSource.name, url: editingSource.url, method: editingSource.method, headers: editingSource.headers, properties: editingSource.properties, isRoot: editingSource.isRoot, isGlobal: editingSource.isGlobal, parentDsId: editingSource.parentDsId }
+                ? { name: editingSource.name, url: editingSource.url, method: editingSource.method, headers: editingSource.headers, properties: editingSource.properties, roleFilters: editingSource.roleFilters }
                 : EMPTY_FORM
               }
-              allSources={sources}
               editingId={editingId}
               onSave={handleSave}
               onCancel={() => setEditingId(null)}
@@ -482,7 +464,6 @@ export function DataSourcesPage() {
             <DataSourceCard
               key={source.id}
               source={source}
-              parentName={source.parentDsId != null ? sources.find(s => s.id === source.parentDsId)?.name : undefined}
               onEdit={() => setEditingId(source.id)}
               onDelete={() => handleDelete(source.id)}
             />

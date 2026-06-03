@@ -1,38 +1,59 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { DevBanner } from './components/DevBanner';
 import { RulesListPage } from './pages/RulesListPage';
 import { RuleFormPage } from './pages/RuleFormPage';
 import { StatementsListPage } from './pages/StatementsListPage';
 import { StatementDetailPage } from './pages/StatementDetailPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
+import { RuleSetsPage } from './pages/RuleSetsPage';
+import { AuditPage } from './pages/AuditPage';
 import { MonEspacePage } from './pages/MonEspacePage';
 import { MonEspaceStatementPage } from './pages/MonEspaceStatementPage';
+import { useAuth } from './hooks/useAuth';
+import { useGoogleGate } from './hooks/useGoogleGate';
+import { GoogleGate } from './components/GoogleGate';
 
 export default function App() {
+  const gate = useGoogleGate();
+  const { token, identity, login } = useAuth();
+
+  if (!gate.passed) return <GoogleGate onCredential={gate.signIn} error={gate.error} />;
+  if (!identity) return null;
+
   return (
     <BrowserRouter>
-      <Routes>
-        {/* Vue commercial — sans sidebar admin */}
-        <Route path="/mon-espace" element={<MonEspacePage />} />
-        <Route path="/mon-espace/statements/:id" element={<MonEspaceStatementPage />} />
+      <DevBanner currentToken={token} onSwitch={login} />
+      <Layout role={identity.role} name={identity.name}>
+        <Routes>
+          {/* Shared routes — different component based on role */}
+          <Route
+            path="/statements"
+            element={identity.role === 'admin'
+              ? <StatementsListPage />
+              : <MonEspacePage token={token} />}
+          />
+          <Route
+            path="/statements/:id"
+            element={identity.role === 'admin'
+              ? <StatementDetailPage />
+              : <MonEspaceStatementPage token={token} />}
+          />
 
-        {/* Vue admin — avec sidebar */}
-        <Route
-          path="/*"
-          element={
-            <Layout>
-              <Routes>
-                <Route path="/"               element={<RulesListPage />} />
-                <Route path="/rules/:id"      element={<RuleFormPage />} />
-                <Route path="/statements"     element={<StatementsListPage />} />
-                <Route path="/statements/:id" element={<StatementDetailPage />} />
-                <Route path="/data-sources"   element={<DataSourcesPage />} />
-                <Route path="*"              element={<Navigate to="/" replace />} />
-              </Routes>
-            </Layout>
-          }
-        />
-      </Routes>
+          {/* Admin-only routes */}
+          {identity.role === 'admin' && (
+            <>
+              <Route path="/"               element={<RulesListPage />} />
+              <Route path="/rules/:id"      element={<RuleFormPage />} />
+              <Route path="/rule-sets"      element={<RuleSetsPage />} />
+              <Route path="/data-sources"   element={<DataSourcesPage />} />
+              <Route path="/audit"          element={<AuditPage />} />
+            </>
+          )}
+
+          <Route path="*" element={<Navigate to="/statements" replace />} />
+        </Routes>
+      </Layout>
     </BrowserRouter>
   );
 }

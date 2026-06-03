@@ -8,6 +8,17 @@ export type FeeItem = {
   dealProjectId: number | null;
   dealName: string | null;
   amount: number;
+  rulesDetail: {
+    ruleId: number;
+    ruleName: string;
+    commission: number;
+    op?: 'multiply' | 'add' | 'subtract';
+    value?: number;
+  }[] | null;
+  quoteRef: string | null;
+  contactId: number | null;
+  contactName: string | null;
+  categories: string[] | null;
   createdAt: string;
 };
 
@@ -20,10 +31,17 @@ export type Statement = {
   total: number;
   createdAt: string;
   items: FeeItem[];
+  itemCount?: number;
+  categories?: string[];
 };
 
+import { authHeaders, API_ORIGIN } from './http';
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/statements${path}`, init);
+  const res = await fetch(`${API_ORIGIN}/api/statements${path}`, {
+    ...init,
+    headers: { ...authHeaders(), ...(init?.headers as Record<string, string> ?? {}) },
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error((err as { error: string }).error ?? res.statusText);
@@ -63,12 +81,20 @@ export const statementsApi = {
   deleteFeeItem: (statementId: number, itemId: number): Promise<void> =>
     req(`/${statementId}/fee-items/${itemId}`, { method: 'DELETE' }),
 
-  uploadInvoice: (id: number, file: File): Promise<Statement> => {
-    const form = new FormData();
-    form.append('file', file);
-    return req(`/${id}/invoice`, { method: 'POST', body: form });
-  },
-
   delete: (id: number): Promise<void> =>
     req(`/${id}`, { method: 'DELETE' }),
+
+  downloadPdf: async (id: number): Promise<void> => {
+    const res = await fetch(`${API_ORIGIN}/api/statements/${id}/pdf`, { headers: authHeaders() });
+    if (!res.ok) throw new Error('Impossible de télécharger le PDF');
+    const blob = await res.blob();
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = url;
+    a.download = `appel-facture-${String(id).padStart(4, '0')}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  },
 };

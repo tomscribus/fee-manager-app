@@ -2,14 +2,14 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ConditionList } from './ConditionList';
 import { ConclusionForm } from './ConclusionForm';
-import { ConditionType, ConclusionType, type Condition, type Conclusion, type CreateRulePayload } from '../api/types';
-import { getRules } from '../api/rules';
+import { getRuleSets } from '../api/rule-sets';
+import { ConditionType, ConclusionType, type Condition, type Conclusion, type CreateRulePayload, type ConditionMode, type RuleSet } from '../api/types';
 
 type ConditionWithId = Condition & { id: string };
-type RuleStub = { id: number; name: string };
 
 type Props = {
   initialValues?: Partial<CreateRulePayload & { id: number; enabled: boolean }>;
+  defaultRuleSetId?: number;
   onSubmit: (payload: CreateRulePayload) => void;
   onBack: () => void;
   isEdit: boolean;
@@ -17,36 +17,36 @@ type Props = {
   error: Error | null;
 };
 
-export function RuleForm({ initialValues, onSubmit, onBack, isEdit, isPending, error }: Props) {
-  const [name, setName]           = useState(initialValues?.name ?? '');
-  const [enabled, setEnabled]     = useState(initialValues?.enabled ?? true);
-  const [parentRuleId, setParentRuleId]       = useState<number | null>(initialValues?.parentRuleId ?? null);
-  const [conclusionMode, setConclusionMode]   = useState<'replace' | 'add' | 'multiply' | 'divide'>(initialValues?.conclusionMode ?? 'replace');
+export function RuleForm({ initialValues, defaultRuleSetId, onSubmit, onBack, isEdit, isPending, error }: Props) {
+  const [name, setName]               = useState(initialValues?.name ?? '');
+  const [enabled, setEnabled]         = useState(initialValues?.enabled ?? true);
+  const [conditionMode, setConditionMode] = useState<ConditionMode>(initialValues?.conditionMode ?? 'each_any_line');
+
+  const ruleSetId = initialValues?.ruleSetId ?? defaultRuleSetId;
+
+  // A rule's conditions are scoped to its parent set's data source.
+  const { data: ruleSets = [] } = useQuery<RuleSet[]>({ queryKey: ['rule-sets'], queryFn: getRuleSets });
+  const dataSourceId = ruleSets.find(rs => rs.id === ruleSetId)?.dataSourceId ?? null;
+
   const [conditions, setConditions] = useState<ConditionWithId[]>(
     initialValues?.conditions?.map(c => ({ ...c, id: crypto.randomUUID(), dataSourceId: c.dataSourceId ?? 0 })) ?? [{
-      id:              crypto.randomUUID(),
-      type:            ConditionType.FieldGte,
-      params:          { field: '', value: '' },
-      dataSourceId:    0,
-      logicalOperator: 'and',
+      id:           crypto.randomUUID(),
+      type:         ConditionType.FieldGte,
+      params:       { field: '', value: '' },
+      dataSourceId: 0,
     }],
   );
   const [conclusion, setConclusion] = useState<Conclusion>(
     initialValues?.conclusion ?? { params: { kind: ConclusionType.Fixed, amount: 0 } },
   );
 
-  const { data: allRules = [] } = useQuery<RuleStub[]>({
-    queryKey: ['rules'],
-    queryFn: getRules,
-    select: (rules) => rules.filter((r: RuleStub) => r.id !== initialValues?.id),
-  });
-
   function handleSubmit() {
+    if (!ruleSetId) return;
     onSubmit({
       name,
       enabled,
-      parentRuleId:   parentRuleId ?? undefined,
-      conclusionMode: parentRuleId ? conclusionMode : undefined,
+      ruleSetId,
+      conditionMode,
       conditions: conditions.map(({ id: _id, ...c }) => ({
         ...c,
         params: {
@@ -59,6 +59,7 @@ export function RuleForm({ initialValues, onSubmit, onBack, isEdit, isPending, e
   }
 
   const canSave = name.trim().length > 0
+    && !!ruleSetId
     && conditions.length > 0
     && conditions.every(c => c.dataSourceId > 0)
     && !isPending;
@@ -107,75 +108,36 @@ export function RuleForm({ initialValues, onSubmit, onBack, isEdit, isPending, e
       {/* Body */}
       <div className="px-8 py-8 space-y-8 max-w-3xl w-full">
 
-        {/* Rule type + parent */}
-        <section>
-          <div className="mb-3">
-            <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-widest">Type de règle</h2>
-            <p className="text-xs text-gray-400 mt-0.5">
-              {!parentRuleId && conclusionMode === 'replace'  && "Règle de base indépendante. Sa commission s'ajoute au total."}
-              {!parentRuleId && conclusionMode === 'multiply' && "Modificateur global — multiplie le total de l'item par sa valeur, après les règles de base."}
-              {!parentRuleId && conclusionMode === 'divide'   && "Modificateur global — divise le total de l'item par sa valeur, après les règles de base."}
-              {!parentRuleId && conclusionMode === 'add'      && "Modificateur global — ajoute sa valeur au total de l'item, après les règles de base."}
-              {parentRuleId  && conclusionMode === 'replace'  && "S'active si la règle parente est satisfaite, et la remplace si les deux matchent."}
-              {parentRuleId  && conclusionMode === 'add'      && "S'active si la règle parente est satisfaite, et s'empile sur elle."}
-            </p>
-          </div>
-          <div className="bg-white rounded-xl border border-gray-200 shadow-sm divide-y divide-gray-100">
-            {/* Mode selector */}
-            <div className="px-4 py-3 flex items-center gap-2 flex-wrap">
-              <span className="text-xs text-gray-500 mr-2">Mode :</span>
-              {(parentRuleId ? [
-                { value: 'replace'  as const, label: 'Remplacer',    color: 'blue'   },
-                { value: 'add'      as const, label: '+ Ajouter',    color: 'green'  },
-              ] : [
-                { value: 'replace'  as const, label: 'Base',          color: 'blue'   },
-                { value: 'multiply' as const, label: '× Multiplier',  color: 'purple' },
-                { value: 'divide'   as const, label: '÷ Diviser',     color: 'amber'  },
-                { value: 'add'      as const, label: '+ Ajouter',     color: 'green'  },
-              ]).map(({ value, label, color }) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setConclusionMode(value)}
-                  className={`text-xs px-3 py-1 rounded-full border transition-colors ${
-                    conclusionMode === value
-                      ? `bg-${color}-50 border-${color}-300 text-${color}-700 font-medium`
-                      : 'border-gray-200 text-gray-400 hover:border-gray-300'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {/* Parent selector — only for base/child rules (replace or add without modifier semantics) */}
-            {(conclusionMode === 'replace' || conclusionMode === 'add') && (
-              <select
-                value={parentRuleId ?? ''}
-                onChange={e => setParentRuleId(e.target.value ? Number(e.target.value) : null)}
-                className="w-full text-sm text-gray-700 bg-transparent border-0 focus:outline-none px-4 py-3"
-              >
-                <option value="">— Aucune règle parente —</option>
-                {allRules.map(r => (
-                  <option key={r.id} value={r.id}>{r.name}</option>
-                ))}
-              </select>
-            )}
-          </div>
-        </section>
-
         {/* Conditions */}
         <section>
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-widest">Conditions</h2>
-              <p className="text-xs text-gray-400 mt-0.5">
-                {parentRuleId
-                  ? 'Conditions supplémentaires à satisfaire (en plus de la règle parente).'
-                  : 'La règle s\'applique si toutes les conditions sont vraies.'}
-              </p>
-            </div>
+          <div className="mb-3">
+            <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-widest">Conditions</h2>
           </div>
-          <ConditionList conditions={conditions} onChange={setConditions} />
+          <ConditionList conditions={conditions} onChange={setConditions} dataSourceId={dataSourceId} />
+
+          <div className="mt-4 flex items-center gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={conditionMode === 'all_same_line'}
+              onClick={() => setConditionMode(conditionMode === 'all_same_line' ? 'each_any_line' : 'all_same_line')}
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                conditionMode === 'all_same_line' ? 'bg-blue-500' : 'bg-gray-200'
+              }`}
+            >
+              <span className={`inline-block h-4 w-4 translate-y-0.5 rounded-full bg-white shadow transition-transform duration-200 ${
+                conditionMode === 'all_same_line' ? 'translate-x-4' : 'translate-x-0.5'
+              }`} />
+            </button>
+            <span className="text-sm text-gray-600">
+              Même ligne
+            </span>
+            <span className="text-xs text-gray-400">
+              {conditionMode === 'all_same_line'
+                ? 'Toutes les conditions sur la même ligne du devis'
+                : 'Chaque condition peut matcher une ligne différente'}
+            </span>
+          </div>
         </section>
 
         {/* Conclusion */}
@@ -185,7 +147,7 @@ export function RuleForm({ initialValues, onSubmit, onBack, isEdit, isPending, e
             <p className="text-xs text-gray-400 mt-0.5">Commission calculée si la règle est déclenchée.</p>
           </div>
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-            <ConclusionForm conclusion={conclusion} onChange={setConclusion} />
+            <ConclusionForm conclusion={conclusion} onChange={setConclusion} dataSourceId={dataSourceId} />
           </div>
         </section>
 

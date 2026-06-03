@@ -11,20 +11,21 @@ export enum ConditionType {
 }
 
 export enum ConclusionType {
-  Fixed   = 'fixed',
-  Formula = 'formula',
-  Range   = 'range',
+  Fixed    = 'fixed',
+  Formula  = 'formula',
+  Range    = 'range',
+  Modifier = 'modifier',
 }
 
 export type FormulaTerm =
   | { kind: 'fixed'; amount: number }
-  | { kind: 'field'; field: string };
+  | { kind: 'field'; field: string }
+  | { kind: 'range'; field: string; brackets: RangeBracket[] };
 
 export type Condition = {
-  type:            ConditionType;
-  params:          { field: string; value?: string | number | boolean | null; values?: (string | number | boolean)[] };
-  dataSourceId:    number;
-  logicalOperator: 'and' | 'or';
+  type:         ConditionType;
+  params:       { field: string; value?: string | number | boolean | null; values?: (string | number | boolean)[] };
+  dataSourceId: number;
 };
 
 export type RangeBracket = {
@@ -35,17 +36,35 @@ export type RangeBracket = {
 
 export type Conclusion = {
   params:
-    | { kind: ConclusionType.Fixed;   amount: number }
-    | { kind: ConclusionType.Formula; base: FormulaTerm; multipliers: FormulaTerm[]; additions: FormulaTerm[] }
-    | { kind: ConclusionType.Range;   field: string; brackets: RangeBracket[] };
+    | { kind: ConclusionType.Fixed;    amount: number }
+    | { kind: ConclusionType.Formula;  base: FormulaTerm; multipliers: FormulaTerm[]; additions: FormulaTerm[] }
+    | { kind: ConclusionType.Range;    field: string; brackets: RangeBracket[] }
+    | { kind: ConclusionType.Modifier; operation: 'multiply' | 'add' | 'subtract'; value: number };
 };
 
+export type RuleSet = {
+  id:           number;
+  name:         string;
+  enabled:      boolean;
+  dataSourceId: number | null;
+  conditions:   Condition[];
+};
+
+export type CreateRuleSetPayload = {
+  name:          string;
+  enabled?:      boolean;
+  dataSourceId?: number | null;
+  conditions:    Condition[];
+};
+
+export type ConditionMode = 'each_any_line' | 'all_same_line';
+
 export type CreateRulePayload = {
-  name:            string;
-  priority?:       number;
-  enabled?:        boolean;
-  parentRuleId?:   number | null;
-  conclusionMode?: 'replace' | 'add' | 'multiply' | 'divide';
-  conditions:      Condition[];
-  conclusion:      Conclusion;
+  name:           string;
+  priority?:      number;
+  enabled?:       boolean;
+  ruleSetId:      number;
+  conditionMode?: ConditionMode;
+  conditions:     Condition[];
+  conclusion:     Conclusion;
 };

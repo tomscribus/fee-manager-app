@@ -1,6 +1,19 @@
 import type { Statement } from './statements';
+import { API_ORIGIN } from './http';
 
-const BASE = '/api/commercial';
+export type RulesDetailEntry = { ruleId: number; ruleName: string; commission: number };
+
+export type OcrResult = {
+  success:        boolean;
+  match:          boolean;
+  invoiceTotals:  { totalHt: number | null; tva: number | null; totalTtc: number | null };
+  statementTotal: number;
+  discrepancies:  string[];
+};
+
+export type InvoiceUploadResponse = Statement & { ocr: OcrResult };
+
+const BASE = `${API_ORIGIN}/api/statements`;
 
 export type EnrichedItem = {
   index:       number;
@@ -8,6 +21,7 @@ export type EnrichedItem = {
   contactName: string;
   label:       string;
   quoteRef:    string;
+  quoteDate:   string | null;
   amountHt:    number;
 };
 
@@ -24,32 +38,43 @@ export type EstimateLineItem = {
 export type CommercialMe = {
   id:     number;
   name:   string;
+  role:   string;
   email?: string;
 };
 
-async function req<T>(path: string, token: string, method = 'GET', body?: BodyInit, contentType?: string): Promise<T> {
+export class InvoiceValidationError extends Error {
+  constructor(public readonly ocr: OcrResult) {
+    super('Facture non conforme');
+  }
+}
+
+async function req<T>(path: string, token: string, method = 'GET', body?: BodyInit): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
-  if (contentType) headers['Content-Type'] = contentType;
   const res = await fetch(`${BASE}${path}`, { method, headers, body });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
+    if (res.status === 422 && (err as { ocr?: OcrResult }).ocr) {
+      throw new InvoiceValidationError((err as { ocr: OcrResult }).ocr);
+    }
     throw new Error((err as { error: string }).error ?? res.statusText);
   }
   return res.json();
 }
 
 export const commercialApi = {
-  me:          (token: string): Promise<CommercialMe>    => req('/me', token),
-  current:     (token: string): Promise<Statement>       => req('/current', token),
-  enrichCurrent:    (token: string): Promise<EnrichedItem[]>            => req('/current/enrich', token),
-  enrichStatement:  (token: string, id: number): Promise<EnrichedItem[]> => req(`/statements/${id}/enrich`, token),
-  estimateItems:    (token: string, estimateId: number): Promise<EstimateLineItem[]> => req(`/estimates/${estimateId}/items`, token),
-  statements:  (token: string): Promise<Statement[]>    => req('/statements', token),
-  statement:   (token: string, id: number): Promise<Statement> => req(`/statements/${id}`, token),
-  validate:    (token: string, id: number): Promise<Statement> => req(`/statements/${id}/validate`, token, 'PATCH'),
-  uploadInvoice: (token: string, id: number, file: File): Promise<Statement> => {
+  me:               (token: string): Promise<CommercialMe>         => req('/me', token),
+  current:          (token: string): Promise<Statement>            => req('/current', token),
+  enrichCurrent:    (token: string): Promise<EnrichedItem[]>       => req('/current/enrich', token),
+  enrichStatement:  (token: string, id: number): Promise<EnrichedItem[]> => req(`/${id}/enrich`, token),
+  estimateItems:        (token: string, estimateId: number): Promise<EstimateLineItem[]> => req(`/estimates/${estimateId}/items`, token),
+  estimateItemsBatch:   (token: string): Promise<Record<string, EstimateLineItem[]>> => req('/current/estimate-items', token),
+  estimateItemsBatchById: (token: string, id: number): Promise<Record<string, EstimateLineItem[]>> => req(`/${id}/estimate-items`, token),
+  statements:       (token: string): Promise<Statement[]>          => req('', token),
+  statement:        (token: string, id: number): Promise<Statement> => req(`/${id}`, token),
+  submit:           (token: string, id: number): Promise<Statement> => req(`/${id}/submit`, token, 'PATCH'),
+  uploadInvoice:    (token: string, id: number, file: File): Promise<InvoiceUploadResponse> => {
     const form = new FormData();
     form.append('file', file);
-    return req(`/statements/${id}/invoice`, token, 'POST', form);
+    return req(`/${id}/invoice`, token, 'POST', form);
   },
 };

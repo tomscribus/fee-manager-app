@@ -20,14 +20,14 @@ import { ConditionType, type Condition } from '../api/types';
 import { getDataSources, type DataSource } from '../api/datasources';
 
 const OPERATORS: { type: ConditionType; label: string }[] = [
-  { type: ConditionType.FieldEq,              label: '=' },
-  { type: ConditionType.FieldNeq,             label: '≠' },
-  { type: ConditionType.FieldGt,              label: '>' },
-  { type: ConditionType.FieldGte,             label: '≥' },
-  { type: ConditionType.FieldLt,              label: '<' },
-  { type: ConditionType.FieldLte,             label: '≤' },
-  { type: ConditionType.FieldContains,        label: 'contient' },
-  { type: ConditionType.FieldIn,              label: 'dans' },
+  { type: ConditionType.FieldEq,       label: '=' },
+  { type: ConditionType.FieldNeq,      label: '≠' },
+  { type: ConditionType.FieldGt,       label: '>' },
+  { type: ConditionType.FieldGte,      label: '≥' },
+  { type: ConditionType.FieldLt,       label: '<' },
+  { type: ConditionType.FieldLte,      label: '≤' },
+  { type: ConditionType.FieldContains, label: 'contient' },
+  { type: ConditionType.FieldIn,       label: 'dans' },
   { type: ConditionType.FieldExists,   label: 'existe' },
 ];
 
@@ -36,19 +36,23 @@ type ConditionWithId = Condition & { id: string };
 type Props = {
   conditions: ConditionWithId[];
   onChange: (conditions: ConditionWithId[]) => void;
+  // The data source these conditions belong to (a rule set's bound source).
+  // Omit to fall back to the first source (legacy callers); null = no source.
+  dataSourceId?: number | null;
 };
 
-function SortableCondition({ condition, index, onChange, onRemove, dataSources }: {
-  condition: ConditionWithId;
-  index: number;
-  onChange: (c: ConditionWithId) => void;
-  onRemove: () => void;
-  dataSources: DataSource[];
+function SortableCondition({ condition, index, onChange, onRemove, dataSource }: {
+  condition:  ConditionWithId;
+  index:      number;
+  onChange:   (c: ConditionWithId) => void;
+  onRemove:   () => void;
+  dataSource: DataSource | null;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: condition.id });
 
-  const activeDataSource = dataSources.find(ds => ds.id === condition.dataSourceId) ?? null;
-  const fieldName = condition.params.field ?? '';
+  const fieldName  = condition.params.field ?? '';
+  const fieldDef   = dataSource?.properties.find(p => p.name === fieldName);
+  const enumValues = fieldDef?.values;
 
   return (
     <div
@@ -73,48 +77,24 @@ function SortableCondition({ condition, index, onChange, onRemove, dataSources }
         ⠿
       </button>
 
-      {/* ET / OU toggle */}
+      {/* Conditions are always AND-joined */}
       {index > 0 ? (
-        <button
-          onClick={() => onChange({ ...condition, logicalOperator: condition.logicalOperator === 'and' ? 'or' : 'and' })}
-          className={`text-xs font-semibold px-2 py-0.5 rounded-md shrink-0 transition-colors ${
-            condition.logicalOperator === 'and'
-              ? 'bg-blue-50 text-blue-600 hover:bg-blue-100'
-              : 'bg-amber-50 text-amber-600 hover:bg-amber-100'
-          }`}
-        >
-          {condition.logicalOperator === 'and' ? 'ET' : 'OU'}
-        </button>
+        <span className="text-xs font-semibold px-2 py-0.5 rounded-md shrink-0 bg-gray-50 text-gray-400">ET</span>
       ) : (
         <span className="text-xs text-gray-300 px-2 shrink-0">SI</span>
       )}
-
-      {/* Data source selector */}
-      <select
-        value={condition.dataSourceId || ''}
-        onChange={e => {
-          const dsId = Number(e.target.value);
-          onChange({ ...condition, dataSourceId: dsId, params: { ...condition.params, field: '' } });
-        }}
-        className="text-xs font-semibold px-2 py-1 rounded-md shrink-0 border-0 cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-300 bg-amber-50 text-amber-700"
-      >
-        {!condition.dataSourceId && <option value="">— source —</option>}
-        {dataSources.map(ds => (
-          <option key={ds.id} value={ds.id}>{ds.name}{ds.isRoot ? ' ★' : ''}</option>
-        ))}
-      </select>
 
       {/* Field */}
       <select
         value={condition.params.field ?? ''}
         onChange={e => onChange({ ...condition, params: { ...condition.params, field: e.target.value } })}
-        className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm flex-1 min-w-0 basis-28 focus:outline-none focus:border-blue-400 transition-colors bg-gray-50 focus:bg-white"
+        className="border border-gray-200 rounded-lg px-2 py-1.5 text-sm flex-1 min-w-0 basis-36 focus:outline-none focus:border-blue-400 transition-colors bg-gray-50 focus:bg-white"
       >
-        {!activeDataSource?.properties.some(p => p.name === condition.params.field) && condition.params.field && (
+        {!dataSource?.properties.some(p => p.name === condition.params.field) && condition.params.field && (
           <option value={condition.params.field}>{condition.params.field}</option>
         )}
         <option value="">— champ —</option>
-        {activeDataSource?.properties.map(p => (
+        {dataSource?.properties.map(p => (
           <option key={p.name} value={p.name}>{p.label}</option>
         ))}
       </select>
@@ -132,8 +112,6 @@ function SortableCondition({ condition, index, onChange, onRemove, dataSources }
 
       {/* Value */}
       {condition.type !== ConditionType.FieldExists && (() => {
-        const fieldDef = activeDataSource?.properties.find(p => p.name === fieldName);
-        const enumValues = fieldDef?.values;
         if (enumValues?.length) {
           return (
             <select
@@ -167,20 +145,24 @@ function SortableCondition({ condition, index, onChange, onRemove, dataSources }
   );
 }
 
-export function ConditionList({ conditions, onChange }: Props) {
+export function ConditionList({ conditions, onChange, dataSourceId }: Props) {
   const sensors = useSensors(useSensor(PointerSensor));
   const { data: dataSources = [] } = useQuery<DataSource[]>({
     queryKey: ['data-sources'],
     queryFn: getDataSources,
   });
 
+  const dataSource = dataSourceId !== undefined
+    ? (dataSources.find(d => d.id === dataSourceId) ?? null)
+    : (dataSources[0] ?? null);
+
   useEffect(() => {
-    if (dataSources.length === 0) return;
+    if (!dataSource) return;
     const hasUnset = conditions.some(c => !c.dataSourceId);
     if (hasUnset) {
-      onChange(conditions.map(c => c.dataSourceId ? c : { ...c, dataSourceId: dataSources[0].id }));
+      onChange(conditions.map(c => c.dataSourceId ? c : { ...c, dataSourceId: dataSource.id }));
     }
-  }, [dataSources]);
+  }, [dataSource]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -192,19 +174,17 @@ export function ConditionList({ conditions, onChange }: Props) {
   }
 
   function addCondition() {
-    const firstDs = dataSources[0];
     onChange([...conditions, {
-      id:              crypto.randomUUID(),
-      type:            ConditionType.FieldEq,
-      params:          { field: '', value: '' },
-      dataSourceId:    firstDs?.id ?? 0,
-      logicalOperator: 'and',
+      id:           crypto.randomUUID(),
+      type:         ConditionType.FieldEq,
+      params:       { field: '', value: '' },
+      dataSourceId: dataSource?.id ?? 0,
     }]);
   }
 
   return (
     <div className="space-y-2">
-      {dataSources.length === 0 && (
+      {!dataSource && (
         <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
           Aucune source de données configurée. Ajoutez-en une dans l'onglet Ressources.
         </p>
@@ -219,7 +199,7 @@ export function ConditionList({ conditions, onChange }: Props) {
               index={i}
               onChange={updated => onChange(conditions.map(x => x.id === updated.id ? updated : x))}
               onRemove={() => onChange(conditions.filter(x => x.id !== c.id))}
-              dataSources={dataSources}
+              dataSource={dataSource}
             />
           ))}
         </SortableContext>

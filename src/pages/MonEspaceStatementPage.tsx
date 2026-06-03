@@ -1,11 +1,9 @@
 import { useRef, useMemo, useState, useEffect } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router-dom';
-import { useQuery, useQueries, useQueryClient, useMutation } from '@tanstack/react-query';
-import { commercialApi, type EnrichedItem, type EstimateLineItem } from '../api/commercial';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
 import type { Statement, StatementStatus } from '../api/statements';
 
-const TOKEN_KEY = 'commercial_token';
-const DEV_MODE  = import.meta.env.VITE_DEV_COMMERCIAL === 'true';
 
 const STATUS_LABELS: Record<StatementStatus, string> = {
   draft:     'Brouillon',
@@ -29,12 +27,11 @@ function fmtDate(s: string) {
   return new Date(s).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-export function MonEspaceStatementPage() {
+export function MonEspaceStatementPage({ token }: { token: string }) {
   const { id }      = useParams<{ id: string }>();
   const navigate    = useNavigate();
   const queryClient = useQueryClient();
   const fileRef     = useRef<HTMLInputElement>(null);
-  const token = DEV_MODE ? 'dev' : (localStorage.getItem(TOKEN_KEY) ?? '');
 
   const isCurrent   = id === 'current' || isNaN(Number(id));
   const statementId = isCurrent ? 0 : Number(id);
@@ -55,24 +52,18 @@ export function MonEspaceStatementPage() {
     staleTime: isCurrent ? 0 : Infinity,
   });
 
-  // estimate line items — one query per row, in parallel
-  const estimateIds = statement?.items.map(i => i.dealProjectId).filter((id): id is number => id != null) ?? [];
-  const itemQueries = useQueries({
-    queries: estimateIds.map(eid => ({
-      queryKey:  ['commercial-estimate-items', eid, token],
-      queryFn:   () => commercialApi.estimateItems(token, eid),
-      enabled:   !!statement,
-      staleTime: Infinity,
-    })),
+  // estimate line items — single batch request
+  const { data: estimateItemsMap = new Map<number, EstimateLineItem[]>() } = useQuery({
+    queryKey:  isCurrent ? ['commercial-current-estimate-items', token] : ['commercial-statement-estimate-items', statementId, token],
+    queryFn:   async () => {
+      const raw = isCurrent
+        ? await commercialApi.estimateItemsBatch(token)
+        : await commercialApi.estimateItemsBatchById(token, statementId);
+      return new Map(Object.entries(raw).map(([k, v]) => [Number(k), v as EstimateLineItem[]]));
+    },
+    enabled:   !!statement && statement.items.length > 0,
+    staleTime: Infinity,
   });
-  const estimateItemsMap = useMemo(() => {
-    const map = new Map<number, EstimateLineItem[]>();
-    estimateIds.forEach((eid, i) => {
-      const data = itemQueries[i]?.data;
-      if (data) map.set(eid, data);
-    });
-    return map;
-  }, [estimateIds.join(','), itemQueries.map(q => q.data).join(',')]);
 
   // rows = merge statement items + enriched data (by index)
   const rows = useMemo(() => {
@@ -84,7 +75,9 @@ export function MonEspaceStatementPage() {
     }));
   }, [statement, enriched, estimateItemsMap]);
 
-  // selection: Set of item.id (negative for draft, real for validated)
+  const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
+
+  // selection: Set of item.id (negative for live draft items, real for stored snapshots)
   const [selected, setSelected] = useState<Set<number>>(new Set());
 
   // init selection when rows load
@@ -115,27 +108,32 @@ export function MonEspaceStatementPage() {
 
   const invoiceMutation = useMutation({
     mutationFn: (file: File) => commercialApi.uploadInvoice(token, statement!.id, file),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      setOcrResult(data.ocr);
       queryClient.invalidateQueries({ queryKey: isCurrent ? ['commercial-current', token] : ['commercial-statement', statementId] });
+    },
+    onError: (err) => {
+      if (err instanceof InvoiceValidationError) setOcrResult(err.ocr);
     },
   });
 
   const validateMutation = useMutation({
-    mutationFn: () => commercialApi.validate(token, statement!.id),
+    mutationFn: () => commercialApi.submit(token, statement!.id),
     onSuccess:  () => {
       queryClient.invalidateQueries({ queryKey: ['commercial-current', token] });
-      navigate('/mon-espace', { replace: true });
+      navigate('/statements', { replace: true });
     },
   });
 
-  const isDraft = statement?.status === 'draft';
+  const isDraft     = statement?.status === 'draft';
+  const isValidated = statement?.status === 'validated';
 
-  if (!token) return <Navigate to="/mon-espace" replace />;
+  if (!token) return <Navigate to="/statements" replace />;
 
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3">
-        <button onClick={() => navigate('/mon-espace')} className="text-sm text-gray-400 hover:text-gray-600 transition-colors">
+        <button onClick={() => navigate('/statements')} className="text-sm text-gray-400 hover:text-gray-600 transition-colors">
           ←
         </button>
         <span className="text-sm font-bold text-gray-800">Mon espace</span>
@@ -164,19 +162,6 @@ export function MonEspaceStatementPage() {
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
-                {!isCurrent && (
-                  <a
-                    href={`/api/commercial/statements/${statement.id}/pdf`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:border-blue-300 hover:text-blue-600 transition-colors"
-                  >
-                    <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
-                    </svg>
-                    Note de commission
-                  </a>
-                )}
                 <span className={`text-sm font-medium px-3 py-1 rounded-full ${STATUS_COLORS[statement.status]}`}>
                   {STATUS_LABELS[statement.status]}
                 </span>
@@ -225,6 +210,8 @@ export function MonEspaceStatementPage() {
                         <th className="px-3 py-3 text-left text-xs font-semibold">Désignation</th>
                         <th className="px-3 py-3 text-left text-xs font-semibold w-56">Détail</th>
                         <th className="px-3 py-3 text-left text-xs font-semibold w-28">Réf. vente</th>
+                        <th className="px-3 py-3 text-left text-xs font-semibold w-28">Date devis</th>
+                        <th className="px-3 py-3 text-left text-xs font-semibold w-48">Règles</th>
                         <th className="px-3 py-3 text-right text-xs font-semibold w-32">Commission HT</th>
                         <th className="px-3 py-3 text-right text-xs font-semibold w-32">Commission TTC</th>
                       </tr>
@@ -236,17 +223,18 @@ export function MonEspaceStatementPage() {
                         return (
                           <tr
                             key={item.id}
-                            onClick={() => toggleItem(item.id)}
-                            className={`border-b border-gray-50 cursor-pointer transition-colors ${
-                              isSelected ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'
-                            }`}
+                            onClick={() => isDraft && toggleItem(item.id)}
+                            className={`border-b border-gray-50 transition-colors ${
+                              isDraft ? 'cursor-pointer' : 'cursor-default'
+                            } ${isSelected ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'}`}
                           >
                             <td className="px-4 py-3.5 text-center" onClick={ev => ev.stopPropagation()}>
                               <input
                                 type="checkbox"
                                 checked={isSelected}
-                                onChange={() => toggleItem(item.id)}
-                                className="w-4 h-4 accent-blue-500 cursor-pointer"
+                                onChange={() => isDraft && toggleItem(item.id)}
+                                disabled={!isDraft}
+                                className="w-4 h-4 accent-blue-500 cursor-pointer disabled:cursor-default"
                               />
                             </td>
                             <td className="px-3 py-3.5 text-gray-400 tabular-nums">{i + 1}</td>
@@ -289,6 +277,33 @@ export function MonEspaceStatementPage() {
                                 <span className="inline-block w-16 h-4 bg-gray-100 rounded animate-pulse" />
                               ) : (e?.quoteRef || '—')}
                             </td>
+                            <td className="px-3 py-3.5 text-gray-500 text-xs tabular-nums">
+                              {enrichLoading ? (
+                                <span className="inline-block w-16 h-4 bg-gray-100 rounded animate-pulse" />
+                              ) : e?.quoteDate ? fmtDate(e.quoteDate) : '—'}
+                            </td>
+                            <td className="px-3 py-2">
+                              {item.rulesDetail && item.rulesDetail.length > 0 ? (
+                                <div className="space-y-0.5">
+                                  {item.rulesDetail.map(r => (
+                                    <div key={r.ruleId} className="flex items-baseline justify-between gap-2 text-xs">
+                                      <span className="text-gray-500 truncate max-w-[120px]" title={r.ruleName}>{r.ruleName}</span>
+                                      <span className="tabular-nums text-gray-400 shrink-0">
+                                        {r.op === 'multiply' ? (
+                                          <>× {(r.value ?? 1).toLocaleString('fr-FR')} <span className="text-gray-300">({r.commission >= 0 ? '+' : ''}{fmt(r.commission)})</span></>
+                                        ) : r.op === 'add' ? (
+                                          `+ ${fmt(r.value ?? r.commission)}`
+                                        ) : r.op === 'subtract' ? (
+                                          `− ${fmt(r.value ?? Math.abs(r.commission))}`
+                                        ) : (
+                                          fmt(r.commission)
+                                        )}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : '—'}
+                            </td>
                             <td className="px-3 py-3.5 text-right tabular-nums font-semibold text-gray-800">
                               {fmt(item.amount)}
                             </td>
@@ -301,7 +316,7 @@ export function MonEspaceStatementPage() {
                     </tbody>
                     <tfoot>
                       <tr className="bg-gray-50 border-t border-gray-200">
-                        <td colSpan={7} className="px-4 py-3.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                        <td colSpan={9} className="px-4 py-3.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">
                           Total HT
                         </td>
                         <td className="px-3 py-3.5 text-right tabular-nums font-bold text-blue-600">{fmt(selectedTotal)}</td>
@@ -313,10 +328,11 @@ export function MonEspaceStatementPage() {
               )}
             </div>
 
-            {/* Invoice */}
-            {isDraft && (
-              <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5">
-                <h2 className="text-sm font-semibold text-gray-700 mb-3">Facture</h2>
+            {/* Invoice upload — available once admin has validated */}
+            {isValidated && (
+              <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5 space-y-4">
+                <h2 className="text-sm font-semibold text-gray-700">Uploader votre facture</h2>
+
                 {statement.invoicePath ? (
                   <div className="flex items-center justify-between">
                     <span className="text-sm text-gray-600 font-medium">{statement.invoicePath.split('/').pop()}</span>
@@ -330,11 +346,12 @@ export function MonEspaceStatementPage() {
                     className="border-2 border-dashed border-gray-200 rounded-xl p-8 text-center cursor-pointer hover:border-blue-300 hover:bg-blue-50/30 transition-colors"
                   >
                     <p className="text-sm text-gray-400">
-                      {invoiceMutation.isPending ? 'Upload en cours…' : 'Cliquer pour uploader votre facture (PDF)'}
+                      {invoiceMutation.isPending ? 'Analyse en cours…' : 'Cliquer pour uploader votre facture (PDF)'}
                     </p>
-                    <p className="text-xs text-gray-300 mt-1">Le montant doit correspondre au total : {fmt(selectedTotal)}</p>
+                    <p className="text-xs text-gray-300 mt-1">Le montant HT doit correspondre à {fmt(statement.total)}</p>
                   </div>
                 )}
+
                 <input
                   ref={fileRef}
                   type="file"
@@ -342,6 +359,41 @@ export function MonEspaceStatementPage() {
                   className="hidden"
                   onChange={e => { const f = e.target.files?.[0]; if (f) invoiceMutation.mutate(f); e.target.value = ''; }}
                 />
+
+                {invoiceMutation.isError && (
+                  <p className="text-sm text-red-600">{(invoiceMutation.error as Error).message}</p>
+                )}
+
+                {ocrResult && (
+                  <div className={`rounded-xl border p-4 ${ocrResult.match ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className={`text-lg ${ocrResult.match ? 'text-green-600' : 'text-red-500'}`}>
+                        {ocrResult.match ? '✓' : '✗'}
+                      </span>
+                      <span className={`text-sm font-semibold ${ocrResult.match ? 'text-green-700' : 'text-red-700'}`}>
+                        {ocrResult.match ? 'Facture conforme' : 'Écarts détectés'}
+                      </span>
+                    </div>
+                    {!ocrResult.success && (
+                      <p className="text-xs text-red-600">{ocrResult.discrepancies[0]}</p>
+                    )}
+                    {ocrResult.success && (
+                      <div className="text-xs text-gray-600 space-y-0.5">
+                        {ocrResult.invoiceTotals.totalHt !== null && (
+                          <p>Total HT lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalHt)}</span></p>
+                        )}
+                        {ocrResult.invoiceTotals.totalTtc !== null && (
+                          <p>Total TTC lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalTtc)}</span></p>
+                        )}
+                        {ocrResult.discrepancies.length > 0 && (
+                          <ul className="mt-2 space-y-0.5 text-red-600">
+                            {ocrResult.discrepancies.map((d, i) => <li key={i}>• {d}</li>)}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
