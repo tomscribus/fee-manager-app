@@ -233,7 +233,6 @@ export function StatementDetailPage() {
   const statementId = Number(id);
 
   const [showAddItem,  setShowAddItem]  = useState(false);
-  const [deleteItemId, setDeleteItemId] = useState<number | null>(null);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
   const { data: statement, isLoading } = useQuery<Statement>({
@@ -294,14 +293,6 @@ export function StatementDetailPage() {
   const statusMutation = useMutation({
     mutationFn: (status: StatementStatus) => statementsApi.updateStatus(statementId, status),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['statement', statementId] }),
-  });
-
-  const deleteItemMutation = useMutation({
-    mutationFn: (itemId: number) => statementsApi.deleteFeeItem(statementId, itemId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['statement', statementId] });
-      setDeleteItemId(null);
-    },
   });
 
   // Admin surcharge le montant d'une ligne (avec justification) sur un relevé à valider.
@@ -448,17 +439,7 @@ export function StatementDetailPage() {
                                 </td>
                                 {canEdit && (
                                   <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                    {deleteItemId === item.id ? (
-                                      <span className="flex items-center justify-end gap-2 text-xs">
-                                        <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
-                                        <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
-                                      </span>
-                                    ) : (
-                                      <span className="flex items-center justify-end gap-2">
-                                        <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
-                                        <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
-                                      </span>
-                                    )}
+                                    <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                   </td>
                                 )}
                               </tr>,
@@ -516,17 +497,7 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  {deleteItemId === item.id ? (
-                                    <span className="flex items-center justify-end gap-2 text-xs">
-                                      <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
-                                      <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
-                                    </span>
-                                  ) : (
-                                    <span className="flex items-center justify-end gap-2">
-                                      <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
-                                      <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
-                                    </span>
-                                  )}
+                                  <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                 </td>
                               )}
                             </tr>,
@@ -585,17 +556,7 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  {deleteItemId === item.id ? (
-                                    <span className="flex items-center justify-end gap-2 text-xs">
-                                      <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
-                                      <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
-                                    </span>
-                                  ) : (
-                                    <span className="flex items-center justify-end gap-2">
-                                      <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
-                                      <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
-                                    </span>
-                                  )}
+                                  <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                 </td>
                               )}
                             </tr>,

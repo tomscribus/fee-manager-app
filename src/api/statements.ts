@@ -115,9 +115,6 @@ export const statementsApi = {
       body: JSON.stringify({ amount, comment }),
     }),
 
-  deleteFeeItem: (statementId: number, itemId: number): Promise<void> =>
-    req(`/${statementId}/fee-items/${itemId}`, { method: 'DELETE' }),
-
   delete: (id: number): Promise<void> =>
     req(`/${id}`, { method: 'DELETE' }),
 };
