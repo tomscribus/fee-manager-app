@@ -1,15 +1,16 @@
 import { NavLink } from 'react-router-dom';
 
 const ADMIN_NAV = [
+  { to: '/commissions',  label: 'Commissions', icon: '💶', end: true },
+  { to: '/statements',   label: 'Relevés', icon: '📄', end: false },
+  { to: '/rule-sets',    label: 'Groupes de règles', icon: '📦', end: true },
   { to: '/',             label: 'Règles',     icon: '⚡', end: true },
-  { to: '/rule-sets',    label: 'Sets',       icon: '📦', end: true },
-  { to: '/statements',   label: 'Statements', icon: '📄', end: false },
-  { to: '/data-sources', label: 'Ressources', icon: '🔌', end: true },
+  { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
   { to: '/audit',        label: 'Audit',      icon: '🛡️', end: true },
 ];
 
 const COMMERCIAL_NAV = [
-  { to: '/statements', label: 'Statements', icon: '📄', end: false },
+  { to: '/statements', label: 'Relevés', icon: '📄', end: false },
 ];
 
 interface Props {
@@ -27,7 +28,7 @@ export function Layout({ children, role, name }: Props) {
       <aside className="w-56 shrink-0 bg-white border-r border-gray-200 flex flex-col">
         <div className="px-5 py-5 border-b border-gray-100">
           <span className="text-sm font-bold text-gray-800 tracking-tight">
-            {isAdmin ? 'Rule Engine' : 'Mon espace'}
+            {isAdmin ? 'Gestion des commissions' : 'Mes relevés de commissions'}
           </span>
         </div>
 

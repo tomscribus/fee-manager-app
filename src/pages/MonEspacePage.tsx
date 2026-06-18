@@ -4,21 +4,21 @@ import { commercialApi } from '../api/commercial';
 import type { Statement } from '../api/statements';
 
 const STATUS_LABELS: Record<string, string> = {
-  draft:     'Brouillon',
-  submitted: 'Soumis',
-  validated: 'Validé',
+  generated: 'À valider',
+  validated: 'À accepter',
+  accepted:  'Accepté',
   paid:      'Payé',
 };
 
 const STATUS_COLORS: Record<string, string> = {
-  draft:     'bg-gray-100 text-gray-500',
-  submitted: 'bg-blue-50 text-blue-600',
+  generated: 'bg-gray-100 text-gray-500',
   validated: 'bg-amber-50 text-amber-700',
+  accepted:  'bg-blue-50 text-blue-600',
   paid:      'bg-green-50 text-green-700',
 };
 
 function fmt(n: number) {
-  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n);
+  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
 function fmtDate(s: string) {
@@ -36,7 +36,7 @@ function StatementRow({ statement, href, isCurrent }: { statement: Statement; hr
       <div className="flex items-center gap-4">
         <div>
           <p className="text-sm font-semibold text-gray-800 group-hover:text-blue-600 transition-colors">
-            {isCurrent ? 'Statement en cours' : `Statement #${String(statement.id).padStart(4, '0')}`}
+            {isCurrent ? 'Relevé en cours' : `Relevé #${String(statement.id).padStart(4, '0')}`}
           </p>
           <p className="text-xs text-gray-400 mt-0.5">{fmtDate(statement.createdAt)}</p>
         </div>
@@ -55,7 +55,7 @@ function StatementRow({ statement, href, isCurrent }: { statement: Statement; hr
 }
 
 export function MonEspacePage({ token }: { token: string }) {
-  const { data: current, isLoading: currentLoading } = useQuery<Statement>({
+  const { data: current, isLoading: currentLoading } = useQuery<Statement | null>({
     queryKey: ['commercial-current', token],
     queryFn:  () => commercialApi.current(token),
     enabled:  !!token,
@@ -70,7 +70,9 @@ export function MonEspacePage({ token }: { token: string }) {
     retry:    false,
   });
 
-  const historical = allStatements.filter(s => s.status !== 'draft' && s.status !== 'submitted');
+  // Le commercial ne voit jamais les relevés à valider (generated, admin-only) ; « en cours » =
+  // le validé/accepté courant, « historique » = les relevés payés.
+  const historical = allStatements.filter(s => s.status === 'paid');
   const isLoading  = currentLoading || listLoading;
 
   return (
@@ -90,7 +92,7 @@ export function MonEspacePage({ token }: { token: string }) {
             {current ? (
               <StatementRow statement={current} href="/statements/current" isCurrent />
             ) : (
-              <p className="px-5 py-8 text-center text-sm text-gray-400">Aucun statement actif.</p>
+              <p className="px-5 py-8 text-center text-sm text-gray-400">Aucun relevé actif.</p>
             )}
           </div>
 
@@ -99,7 +101,7 @@ export function MonEspacePage({ token }: { token: string }) {
               <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Historique</h2>
             </div>
             {historical.length === 0 ? (
-              <p className="px-5 py-8 text-center text-sm text-gray-400">Aucun statement validé.</p>
+              <p className="px-5 py-8 text-center text-sm text-gray-400">Aucun relevé validé.</p>
             ) : (
               <div className="divide-y divide-gray-50">
                 {historical.map(s => (

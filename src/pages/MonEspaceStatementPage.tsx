@@ -1,4 +1,4 @@
-import { useRef, useMemo, useState, useEffect } from 'react';
+import { useRef, useMemo, useState } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
@@ -6,21 +6,23 @@ import type { Statement, StatementStatus } from '../api/statements';
 
 
 const STATUS_LABELS: Record<StatementStatus, string> = {
-  draft:     'Brouillon',
-  submitted: 'Soumis',
-  validated: 'Validé',
+  generated: 'À valider',
+  validated: 'À accepter',
+  contested: 'Refusé',
+  accepted:  'Accepté',
   paid:      'Payé',
 };
 
 const STATUS_COLORS: Record<StatementStatus, string> = {
-  draft:     'bg-gray-100 text-gray-600',
-  submitted: 'bg-blue-50 text-blue-600',
+  generated: 'bg-gray-100 text-gray-600',
   validated: 'bg-amber-50 text-amber-700',
+  contested: 'bg-red-50 text-red-600',
+  accepted:  'bg-blue-50 text-blue-600',
   paid:      'bg-green-50 text-green-700',
 };
 
 function fmt(n: number) {
-  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n);
+  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
 function fmtDate(s: string) {
@@ -36,7 +38,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   const isCurrent   = id === 'current' || isNaN(Number(id));
   const statementId = isCurrent ? 0 : Number(id);
 
-  const { data: statement, isLoading } = useQuery<Statement>({
+  const { data: statement, isLoading } = useQuery<Statement | null>({
     queryKey:  isCurrent ? ['commercial-current', token] : ['commercial-statement', statementId],
     queryFn:   isCurrent ? () => commercialApi.current(token) : () => commercialApi.statement(token, statementId),
     enabled:   isCurrent || !isNaN(statementId),
@@ -77,34 +79,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
 
   const [ocrResult, setOcrResult] = useState<OcrResult | null>(null);
 
-  // selection: Set of item.id (negative for live draft items, real for stored snapshots)
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-
-  // init selection when rows load
-  useEffect(() => {
-    if (rows.length > 0) setSelected(new Set(rows.map(r => r.item.id)));
-  }, [rows.length]);
-
-  const allSelected    = rows.length > 0 && rows.every(r => selected.has(r.item.id));
-  const someSelected   = rows.some(r => selected.has(r.item.id));
-
-  function toggleAll() {
-    if (allSelected) setSelected(new Set());
-    else setSelected(new Set(rows.map(r => r.item.id)));
+  // Accordéon : lignes dépliées (détail devis + calcul de la commission).
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  function toggleExpand(id: number) {
+    setExpanded(prev => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   }
 
-  function toggleItem(itemId: number) {
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
-      return next;
-    });
-  }
-
-  const selectedTotal = rows
-    .filter(r => selected.has(r.item.id))
-    .reduce((s, r) => s + r.item.amount, 0);
+  const totalHt = rows.reduce((s, r) => s + r.item.amount, 0);
 
   const invoiceMutation = useMutation({
     mutationFn: (file: File) => commercialApi.uploadInvoice(token, statement!.id, file),
@@ -117,16 +98,32 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
     },
   });
 
+  // Le commercial accepte son relevé VALIDÉ par l'admin (accord explicite).
   const validateMutation = useMutation({
-    mutationFn: () => commercialApi.submit(token, statement!.id),
+    mutationFn: () => commercialApi.accept(token, statement!.id),
     onSuccess:  () => {
       queryClient.invalidateQueries({ queryKey: ['commercial-current', token] });
       navigate('/statements', { replace: true });
     },
   });
 
-  const isDraft     = statement?.status === 'draft';
+  // Le commercial refuse son relevé VALIDÉ avec un motif → contesté (l'admin révise).
+  const [refusing, setRefusing] = useState(false);
+  const [refuseComment, setRefuseComment] = useState('');
+  const refuseMutation = useMutation({
+    mutationFn: () => commercialApi.refuse(token, statement!.id, refuseComment.trim()),
+    onSuccess:  () => {
+      setRefusing(false);
+      setRefuseComment('');
+      // Le endpoint refuse renvoie le relevé SANS ses lignes : on invalide pour
+      // refetcher la version complète (avec items) plutôt que d'écraser le cache.
+      queryClient.invalidateQueries({ queryKey: ['commercial-current', token] });
+      queryClient.invalidateQueries({ queryKey: ['commercial-statement', statementId] });
+    },
+  });
+
   const isValidated = statement?.status === 'validated';
+  const isContested = statement?.status === 'contested';
 
   if (!token) return <Navigate to="/statements" replace />;
 
@@ -148,7 +145,9 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
 
         {!isLoading && !statement && (
           <div className="bg-white rounded-2xl border border-gray-100 p-16 text-center text-gray-400 text-sm">
-            Statement introuvable.
+            {isCurrent
+              ? "Aucun relevé à valider pour le moment. Vous serez notifié dès qu'un relevé sera prêt."
+              : 'Relevé introuvable.'}
           </div>
         )}
 
@@ -158,7 +157,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {/* Header */}
             <div className="flex items-start justify-between">
               <div>
-                <h1 className="text-2xl font-bold text-gray-900">Statement</h1>
+                <h1 className="text-2xl font-bold text-gray-900">Relevé</h1>
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
@@ -168,163 +167,171 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
               </div>
             </div>
 
-            {isDraft && (
-              <div className="bg-blue-50 border border-blue-100 rounded-xl px-4 py-3 text-sm text-blue-700">
-                Ce statement est calculé en temps réel. Validez-le pour figer les montants.
+            {isValidated && (
+              <div className="bg-amber-50 border border-amber-100 rounded-xl px-4 py-3 text-sm text-amber-700">
+                Ce relevé a été validé par l'administration. Vérifiez les montants puis acceptez-le, ou refusez-le en indiquant un motif.
+              </div>
+            )}
+
+            {isContested && (
+              <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-3 text-sm text-red-700">
+                <p className="font-medium">Vous avez refusé ce relevé. Il est en attente de révision par l'administration.</p>
+                {statement.disputeComment && (
+                  <p className="mt-1 text-red-600">Motif transmis : « {statement.disputeComment} »</p>
+                )}
               </div>
             )}
 
             {/* Stats */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-3 gap-4">
               <div className="bg-white rounded-xl ring-1 ring-gray-100 p-5">
-                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Lignes sélectionnées</p>
-                <p className="text-3xl font-bold text-gray-900">{selected.size} / {rows.length}</p>
+                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Commissions</p>
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{rows.length}</p>
+              </div>
+              <div className="bg-white rounded-xl ring-1 ring-gray-100 p-5">
+                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Total HT</p>
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(totalHt)}</p>
               </div>
               <div className="bg-white rounded-xl ring-1 ring-blue-100 p-5">
-                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total sélection HT</p>
-                <p className="text-3xl font-bold text-blue-600">{fmt(selectedTotal)}</p>
+                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total TTC</p>
+                <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)}</p>
               </div>
             </div>
 
             {/* Table */}
             <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 overflow-hidden">
               {statement.items.length === 0 ? (
-                <div className="px-5 py-10 text-center text-gray-400 text-sm">Aucune commission calculée.</div>
+                <div className="px-5 py-12 text-center text-gray-400 text-sm">Aucune commission calculée.</div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm border-collapse">
-                    <thead>
-                      <tr className="bg-[#1a3050] text-white">
-                        <th className="px-4 py-3 w-10">
-                          <input
-                            type="checkbox"
-                            checked={allSelected}
-                            ref={el => { if (el) el.indeterminate = !allSelected && someSelected; }}
-                            onChange={toggleAll}
-                            className="w-4 h-4 accent-blue-400 cursor-pointer"
-                          />
-                        </th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-10">N°</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-24">ID client</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-36">Nom client</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold">Désignation</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-56">Détail</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-28">Réf. vente</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-28">Date devis</th>
-                        <th className="px-3 py-3 text-left text-xs font-semibold w-48">Règles</th>
-                        <th className="px-3 py-3 text-right text-xs font-semibold w-32">Commission HT</th>
-                        <th className="px-3 py-3 text-right text-xs font-semibold w-32">Commission TTC</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rows.map((row, i) => {
-                        const { item, enriched: e } = row;
-                        const isSelected = selected.has(item.id);
-                        return (
-                          <tr
-                            key={item.id}
-                            onClick={() => isDraft && toggleItem(item.id)}
-                            className={`border-b border-gray-50 transition-colors ${
-                              isDraft ? 'cursor-pointer' : 'cursor-default'
-                            } ${isSelected ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'}`}
-                          >
-                            <td className="px-4 py-3.5 text-center" onClick={ev => ev.stopPropagation()}>
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={() => isDraft && toggleItem(item.id)}
-                                disabled={!isDraft}
-                                className="w-4 h-4 accent-blue-500 cursor-pointer disabled:cursor-default"
-                              />
-                            </td>
-                            <td className="px-3 py-3.5 text-gray-400 tabular-nums">{i + 1}</td>
-                            <td className="px-3 py-3.5">
-                              {enrichLoading ? (
-                                <span className="inline-block w-12 h-4 bg-gray-100 rounded animate-pulse" />
-                              ) : e?.contactId ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-xs font-bold tabular-nums">
-                                  {String(e.contactId).padStart(5, '0')}
-                                </span>
-                              ) : '—'}
-                            </td>
-                            <td className="px-3 py-3.5 font-semibold text-gray-800">
-                              {enrichLoading ? (
-                                <span className="inline-block w-24 h-4 bg-gray-100 rounded animate-pulse" />
-                              ) : (e?.contactName || '—')}
-                            </td>
-                            <td className="px-3 py-3.5 text-gray-600">{item.label}</td>
-                            <td className="px-3 py-2">
-                              {!row.estimateItems ? (
-                                <div className="space-y-1">
-                                  <span className="block w-32 h-3 bg-gray-100 rounded animate-pulse" />
-                                  <span className="block w-24 h-3 bg-gray-100 rounded animate-pulse" />
-                                </div>
-                              ) : row.estimateItems.length === 0 ? '—' : (
-                                <div className="space-y-0.5">
-                                  {row.estimateItems.map(li => (
-                                    <div key={li.id} className="flex items-baseline justify-between gap-2 text-xs">
-                                      <span className="text-gray-500 truncate max-w-[160px]" title={li.material_name || li.operation_type_name}>
-                                        {li.material_name || li.operation_type_name || '—'}
-                                      </span>
-                                      <span className="tabular-nums text-gray-400 shrink-0">{fmt(li.total_ht)}</span>
-                                    </div>
-                                  ))}
-                                </div>
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-100">
+                      <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-400 bg-gray-50/70">Client</th>
+                      <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-400 bg-gray-50/70">Désignation</th>
+                      <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-wider text-gray-400 bg-gray-50/70">Commission</th>
+                      <th className="px-4 py-3 bg-gray-50/70 w-10" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-50">
+                    {rows.flatMap(row => {
+                      const { item, enriched: e } = row;
+                      const open = expanded.has(item.id);
+                      const meta = [
+                        e?.quoteRef ?? '',
+                        e?.quoteDate ? fmtDate(e.quoteDate) : '',
+                        item.installDate ? `Pose ${fmtDate(item.installDate)}` : '',
+                      ].filter(Boolean).join(' · ');
+                      return [
+                        <tr
+                          key={item.id}
+                          onClick={() => toggleExpand(item.id)}
+                          className="cursor-pointer hover:bg-blue-50/30 transition-colors"
+                        >
+                          <td className="px-5 py-3.5 align-top">
+                            {enrichLoading ? (
+                              <span className="inline-block w-28 h-4 bg-gray-100 rounded animate-pulse" />
+                            ) : (
+                              <>
+                                <div className="font-medium text-gray-800">{e?.contactName || '—'}</div>
+                                {e?.contactId ? <div className="text-xs text-gray-400 tabular-nums">#{String(e.contactId).padStart(5, '0')}</div> : null}
+                              </>
+                            )}
+                          </td>
+                          <td className="px-5 py-3.5 align-top">
+                            <div className="text-gray-700">{item.label}</div>
+                            {meta && <div className="text-xs text-gray-400 mt-0.5">{meta}</div>}
+                          </td>
+                          <td className="px-5 py-3.5 text-right align-top">
+                            <div className="tabular-nums font-semibold text-gray-800">
+                              {fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span>
+                              {item.adjustmentComment && (
+                                <span title={`Ajusté (montant initial ${fmt(item.computedAmount ?? item.amount)}) — ${item.adjustmentComment}`} className="ml-1 text-amber-500 cursor-help">✎</span>
                               )}
-                            </td>
-                            <td className="px-3 py-3.5 text-gray-500 font-mono text-xs">
-                              {enrichLoading ? (
-                                <span className="inline-block w-16 h-4 bg-gray-100 rounded animate-pulse" />
-                              ) : (e?.quoteRef || '—')}
-                            </td>
-                            <td className="px-3 py-3.5 text-gray-500 text-xs tabular-nums">
-                              {enrichLoading ? (
-                                <span className="inline-block w-16 h-4 bg-gray-100 rounded animate-pulse" />
-                              ) : e?.quoteDate ? fmtDate(e.quoteDate) : '—'}
-                            </td>
-                            <td className="px-3 py-2">
-                              {item.rulesDetail && item.rulesDetail.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  {item.rulesDetail.map(r => (
-                                    <div key={r.ruleId} className="flex items-baseline justify-between gap-2 text-xs">
-                                      <span className="text-gray-500 truncate max-w-[120px]" title={r.ruleName}>{r.ruleName}</span>
-                                      <span className="tabular-nums text-gray-400 shrink-0">
-                                        {r.op === 'multiply' ? (
-                                          <>× {(r.value ?? 1).toLocaleString('fr-FR')} <span className="text-gray-300">({r.commission >= 0 ? '+' : ''}{fmt(r.commission)})</span></>
-                                        ) : r.op === 'add' ? (
-                                          `+ ${fmt(r.value ?? r.commission)}`
-                                        ) : r.op === 'subtract' ? (
-                                          `− ${fmt(r.value ?? Math.abs(r.commission))}`
-                                        ) : (
-                                          fmt(r.commission)
-                                        )}
-                                      </span>
+                            </div>
+                            <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                          </td>
+                          <td className="px-4 py-3.5 align-top text-gray-300">
+                            <svg className={`w-4 h-4 transition-transform ${open ? 'rotate-90 text-gray-500' : ''}`} viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" /></svg>
+                          </td>
+                        </tr>,
+                        open && (
+                          <tr key={`d${item.id}`}>
+                            <td colSpan={4} className="p-0">
+                              <div className="px-6 py-4 bg-gray-50/60 border-t border-gray-100">
+                                <div className="grid md:grid-cols-2 gap-4 items-start">
+                                {/* Lignes du devis */}
+                                <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
+                                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Lignes du devis</p>
+                                  <p className="text-[11px] text-gray-300 mb-2">à titre indicatif — sans correspondance ligne à ligne</p>
+                                  {!row.estimateItems ? (
+                                    <div className="space-y-1.5"><span className="block w-40 h-3 bg-gray-100 rounded animate-pulse" /><span className="block w-28 h-3 bg-gray-100 rounded animate-pulse" /></div>
+                                  ) : row.estimateItems.length === 0 ? (
+                                    <p className="text-sm text-gray-400">—</p>
+                                  ) : (
+                                    <div className="space-y-1">
+                                      {row.estimateItems.map(li => (
+                                        <div key={li.id} className="flex items-baseline justify-between gap-3 text-sm">
+                                          <span className="text-gray-600 truncate" title={li.material_name || li.operation_type_name}>{li.material_name || li.operation_type_name || '—'}</span>
+                                          <span className="tabular-nums text-gray-400 shrink-0">{fmt(li.total_ht)}</span>
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
+                                  )}
                                 </div>
-                              ) : '—'}
-                            </td>
-                            <td className="px-3 py-3.5 text-right tabular-nums font-semibold text-gray-800">
-                              {fmt(item.amount)}
-                            </td>
-                            <td className="px-3 py-3.5 text-right tabular-nums font-semibold text-gray-700">
-                              {fmt(item.amount * 1.2)}
+                                {/* Calcul de la commission */}
+                                <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
+                                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">Calcul de la commission</p>
+                                  <div className="space-y-1 text-sm">
+                                    {item.rulesDetail?.map(r => (
+                                      <div key={r.ruleId} className="flex items-baseline justify-between gap-3">
+                                        <span className="text-gray-600 truncate" title={r.ruleName}>{r.ruleName}</span>
+                                        <span className="tabular-nums text-gray-400 shrink-0">
+                                          {r.op === 'multiply' ? `× ${(r.value ?? 1).toLocaleString('fr-FR')}` : r.op === 'add' ? `+ ${fmt(r.value ?? r.commission)}` : r.op === 'subtract' ? `− ${fmt(r.value ?? Math.abs(r.commission))}` : fmt(r.commission)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                    {item.adjustmentComment && (
+                                      <div className="mt-2 pt-2 border-t border-amber-100 text-amber-700">
+                                        <div className="flex items-baseline justify-between gap-3">
+                                          <span>Montant initial calculé</span>
+                                          <span className="tabular-nums line-through text-amber-400">{fmt(item.computedAmount ?? item.amount)}</span>
+                                        </div>
+                                        <p className="text-xs text-amber-600 mt-1">✎ Ajusté par l'administration — {item.adjustmentComment}</p>
+                                      </div>
+                                    )}
+                                    <div className="flex items-baseline justify-between gap-3 pt-1.5 mt-1.5 border-t border-gray-200">
+                                      <span className="text-gray-500">Commission HT</span>
+                                      <span className="tabular-nums font-semibold text-gray-800">{fmt(item.amount)}</span>
+                                    </div>
+                                    <div className="flex items-baseline justify-between gap-3">
+                                      <span className="text-gray-500">TVA 20 %</span>
+                                      <span className="tabular-nums text-gray-500">{fmt(item.amount * 0.2)}</span>
+                                    </div>
+                                    <div className="flex items-baseline justify-between gap-3">
+                                      <span className="text-gray-500">Commission TTC</span>
+                                      <span className="tabular-nums font-semibold text-blue-600">{fmt(item.amount * 1.2)}</span>
+                                    </div>
+                                  </div>
+                                </div>
+                                </div>
+                              </div>
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                    <tfoot>
-                      <tr className="bg-gray-50 border-t border-gray-200">
-                        <td colSpan={9} className="px-4 py-3.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">
-                          Total HT
-                        </td>
-                        <td className="px-3 py-3.5 text-right tabular-nums font-bold text-blue-600">{fmt(selectedTotal)}</td>
-                        <td className="px-3 py-3.5 text-right tabular-nums font-bold text-gray-700">{fmt(selectedTotal * 1.2)}</td>
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                        ),
+                      ];
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-gray-50 border-t border-gray-200">
+                      <td colSpan={2} className="px-5 py-3.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Total</td>
+                      <td className="px-5 py-3.5 text-right">
+                        <div className="tabular-nums font-bold text-gray-800">{fmt(totalHt)} <span className="text-[10px] font-normal text-gray-400">HT</span></div>
+                        <div className="tabular-nums text-xs font-semibold text-blue-600">{fmt(totalHt * 1.2)} TTC</div>
+                      </td>
+                      <td className="bg-gray-50" />
+                    </tr>
+                  </tfoot>
+                </table>
               )}
             </div>
 
@@ -397,19 +404,67 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
               </div>
             )}
 
-            {/* Validate action */}
-            {isDraft && (
-              <div className="flex items-center justify-between">
-                <div className="text-xs text-gray-400">
-                  Une fois validé, les montants seront figés.
+            {/* Accept / refuse actions (commercial) */}
+            {isValidated && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs text-gray-400">
+                    {statement.invoicePath
+                      ? 'En acceptant, vous confirmez votre accord sur ce relevé.'
+                      : 'Déposez d\'abord votre facture conforme pour pouvoir accepter le relevé.'}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {!refusing && (
+                      <button
+                        onClick={() => setRefusing(true)}
+                        disabled={validateMutation.isPending}
+                        className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 border border-red-200 text-red-600 hover:bg-red-50"
+                      >
+                        Refuser
+                      </button>
+                    )}
+                    <button
+                      onClick={() => validateMutation.mutate()}
+                      disabled={validateMutation.isPending || !statement.invoicePath}
+                      title={!statement.invoicePath ? 'Une facture conforme doit être déposée au préalable' : undefined}
+                      className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700 text-white"
+                    >
+                      {validateMutation.isPending ? '…' : 'Accepter le relevé'}
+                    </button>
+                  </div>
                 </div>
-                <button
-                  onClick={() => validateMutation.mutate()}
-                  disabled={validateMutation.isPending}
-                  className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 bg-blue-600 hover:bg-blue-700 text-white"
-                >
-                  {validateMutation.isPending ? '…' : 'Valider mon statement'}
-                </button>
+
+                {refusing && (
+                  <div className="bg-white rounded-2xl shadow-sm ring-1 ring-red-100 p-4 space-y-3">
+                    <label className="block text-sm font-semibold text-gray-700">Motif du refus</label>
+                    <textarea
+                      value={refuseComment}
+                      onChange={e => setRefuseComment(e.target.value)}
+                      rows={3}
+                      autoFocus
+                      placeholder="Expliquez ce qui ne vous semble pas correct (montant, devis manquant, etc.)"
+                      className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-red-200"
+                    />
+                    <div className="flex items-center justify-end gap-3">
+                      <button
+                        onClick={() => { setRefusing(false); setRefuseComment(''); }}
+                        className="text-sm text-gray-400 hover:text-gray-600 transition-colors"
+                      >
+                        Annuler
+                      </button>
+                      <button
+                        onClick={() => refuseMutation.mutate()}
+                        disabled={refuseMutation.isPending || refuseComment.trim().length === 0}
+                        className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-red-600 hover:bg-red-700 text-white"
+                      >
+                        {refuseMutation.isPending ? '…' : 'Confirmer le refus'}
+                      </button>
+                    </div>
+                    {refuseMutation.isError && (
+                      <p className="text-sm text-red-600">{(refuseMutation.error as Error).message}</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

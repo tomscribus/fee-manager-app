@@ -50,6 +50,8 @@ export class InvoiceValidationError extends Error {
 
 async function req<T>(path: string, token: string, method = 'GET', body?: BodyInit): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  // A string body is JSON (FormData sets its own multipart Content-Type).
+  if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   const res = await fetch(`${BASE}${path}`, { method, headers, body });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -63,7 +65,7 @@ async function req<T>(path: string, token: string, method = 'GET', body?: BodyIn
 
 export const commercialApi = {
   me:               (token: string): Promise<CommercialMe>         => req('/me', token),
-  current:          (token: string): Promise<Statement>            => req('/current', token),
+  current:          (token: string): Promise<Statement | null>     => req('/current', token),
   enrichCurrent:    (token: string): Promise<EnrichedItem[]>       => req('/current/enrich', token),
   enrichStatement:  (token: string, id: number): Promise<EnrichedItem[]> => req(`/${id}/enrich`, token),
   estimateItems:        (token: string, estimateId: number): Promise<EstimateLineItem[]> => req(`/estimates/${estimateId}/items`, token),
@@ -71,7 +73,8 @@ export const commercialApi = {
   estimateItemsBatchById: (token: string, id: number): Promise<Record<string, EstimateLineItem[]>> => req(`/${id}/estimate-items`, token),
   statements:       (token: string): Promise<Statement[]>          => req('', token),
   statement:        (token: string, id: number): Promise<Statement> => req(`/${id}`, token),
-  submit:           (token: string, id: number): Promise<Statement> => req(`/${id}/submit`, token, 'PATCH'),
+  accept:           (token: string, id: number): Promise<Statement> => req(`/${id}/accept`, token, 'PATCH'),
+  refuse:           (token: string, id: number, comment: string): Promise<Statement> => req(`/${id}/refuse`, token, 'PATCH', JSON.stringify({ comment })),
   uploadInvoice:    (token: string, id: number, file: File): Promise<InvoiceUploadResponse> => {
     const form = new FormData();
     form.append('file', file);

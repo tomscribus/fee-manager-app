@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useState, useMemo, useRef, useEffect } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   useReactTable,
@@ -14,25 +14,166 @@ import {
   type FilterFn,
 } from '@tanstack/react-table';
 import { statementsApi, type Statement, type StatementStatus } from '../api/statements';
+import { getCommerciaux, type CrmUser } from '../api/commerciaux';
+import { FacetedFilter, type FacetOption } from '../components/FacetedFilter';
 
 const STATUS_META: Record<StatementStatus, { label: string; dot: string; pill: string; active: string }> = {
-  draft:     { label: 'Brouillon', dot: 'bg-gray-400',    pill: 'text-gray-500 bg-gray-100',        active: 'bg-gray-200 text-gray-700 ring-1 ring-gray-400/60' },
-  submitted: { label: 'Soumis',    dot: 'bg-blue-400',    pill: 'text-blue-600 bg-blue-50',         active: 'bg-blue-100 text-blue-700 ring-1 ring-blue-400/60' },
+  generated: { label: 'À valider', dot: 'bg-gray-400',    pill: 'text-gray-500 bg-gray-100',        active: 'bg-gray-200 text-gray-700 ring-1 ring-gray-400/60' },
   validated: { label: 'Validé',    dot: 'bg-amber-400',   pill: 'text-amber-700 bg-amber-50',       active: 'bg-amber-100 text-amber-700 ring-1 ring-amber-400/60' },
+  contested: { label: 'Refusé',    dot: 'bg-red-400',     pill: 'text-red-600 bg-red-50',           active: 'bg-red-100 text-red-700 ring-1 ring-red-400/60' },
+  accepted:  { label: 'Accepté',   dot: 'bg-blue-400',    pill: 'text-blue-600 bg-blue-50',         active: 'bg-blue-100 text-blue-700 ring-1 ring-blue-400/60' },
   paid:      { label: 'Payé',      dot: 'bg-emerald-400', pill: 'text-emerald-700 bg-emerald-50',   active: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-400/60' },
 };
 
-const ALL_STATUSES: StatementStatus[] = ['submitted', 'validated', 'paid'];
-const DEFAULT_STATUSES: StatementStatus[] = ['submitted', 'validated'];
+const ALL_STATUSES: StatementStatus[] = ['generated', 'validated', 'contested', 'accepted', 'paid'];
 
 function fmt(n: number) {
-  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n);
+  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+}
+
+// Admin: génère le relevé d'une personne (ou de toutes). role/feed déduits de
+// id_affiliate (>0 = affilié → feed id_affiliate ; sinon commercial → feed crmuser_id).
+function GenerateMenu() {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<{ created: number; skipped: number; failed: number; reasons?: string } | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number; created: number } | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Fermeture au clic-extérieur / Échap (mais pas pendant une génération en cours).
+  useEffect(() => {
+    if (!open) return;
+    const onClick = (e: MouseEvent) => {
+      if (busy == null && ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape' && busy == null) setOpen(false); };
+    document.addEventListener('mousedown', onClick);
+    document.addEventListener('keydown', onEsc);
+    return () => { document.removeEventListener('mousedown', onClick); document.removeEventListener('keydown', onEsc); };
+  }, [open, busy]);
+  const { data: people = [] } = useQuery({
+    queryKey: ['commerciaux'],
+    queryFn: async () => (await getCommerciaux()).data,
+    enabled: open,
+  });
+
+  // Feed unifié : on génère par crmuser_id, le CRM résout la population. Un membre
+  // d'agence renvoie un feed vide → pas de relevé (couvert par l'agence). Donc on
+  // peut tenter pour tout le monde sans calcul de rôle/feed côté front.
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['statements'] });
+
+  async function generateOne(u: CrmUser) {
+    setBusy(String(u.id));
+    try { await statementsApi.generate(u.id, u.user_name); refresh(); }
+    finally { setBusy(null); }
+  }
+
+
+  async function generateAll() {
+    setBusy('all'); setResult(null); setProgress({ done: 0, total: 0, created: 0 });
+    // On ne génère QUE pour les candidats (devis installés), et la génération se
+    // fait CÔTÉ SERVEUR par chunks → le navigateur n'envoie que quelques requêtes
+    // (au lieu de ~99) et le worker borne le débit CRM (plus de 500 en rafale).
+    let targets = people;
+    try {
+      const ids = new Set(await statementsApi.candidates());
+      if (ids.size) targets = people.filter(u => ids.has(u.id));
+    } catch { /* repli : on tente tout le monde */ }
+
+    const payload = targets.map(u => ({ crmuser_id: u.id, name: u.user_name }));
+    const CHUNK = 30;
+    const total = payload.length;
+    const tally = { created: 0, skipped: 0, failed: 0 };
+    let failReason = '';
+    setProgress({ done: 0, total, created: 0 });
+    for (let i = 0; i < payload.length; i += CHUNK) {
+      try {
+        const r = await statementsApi.generateAllBatch(payload.slice(i, i + CHUNK));
+        tally.created += r.created; tally.skipped += r.skipped; tally.failed += r.failed;
+      } catch (e) {
+        tally.failed += payload.slice(i, i + CHUNK).length;
+        failReason = (e as Error)?.message || 'erreur réseau';
+      }
+      setProgress({ done: Math.min(i + CHUNK, total), total, created: tally.created });
+    }
+    refresh();
+    setBusy(null);
+    setProgress(null);
+    setResult({ ...tally, reasons: tally.failed && failReason ? failReason : undefined });
+  }
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        onClick={() => setOpen(o => !o)}
+        className="text-sm font-medium px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
+      >
+        Générer
+      </button>
+      {open && (
+        <div className="absolute right-0 mt-1 w-80 bg-white border border-gray-200 rounded-xl shadow-lg z-20 p-2 max-h-96 overflow-auto">
+          <button
+            onClick={generateAll}
+            disabled={busy != null}
+            className="w-full text-left text-sm font-semibold px-3 py-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-40 transition-colors mb-1"
+          >
+            {busy === 'all' ? 'Génération en cours…' : 'Générer pour TOUS'}
+          </button>
+          {busy === 'all' && progress && (
+            <div className="mb-1 px-3 py-2 bg-blue-50/50 rounded-lg">
+              <div className="flex items-center justify-between text-xs text-blue-700 mb-1.5">
+                <span>{progress.total === 0 ? 'Préparation…' : `${progress.created} relevé${progress.created > 1 ? 's' : ''} · ${progress.done}/${progress.total} traités`}</span>
+                <span className="tabular-nums text-blue-400">{progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%</span>
+              </div>
+              <div className={`h-1.5 bg-blue-100 rounded-full overflow-hidden ${progress.total === 0 ? 'animate-pulse' : ''}`}>
+                <div
+                  className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                  style={{ width: progress.total ? `${(progress.done / progress.total) * 100}%` : '0%' }}
+                />
+              </div>
+            </div>
+          )}
+          {!busy && result && (
+            <div className="mb-1 px-3 py-1.5 text-xs text-gray-500 bg-gray-50 rounded-lg">
+              ✓ {result.created} relevé{result.created > 1 ? 's' : ''} généré{result.created > 1 ? 's' : ''}
+              {result.failed > 0 && <span className="text-red-500"> · {result.failed} échec{result.failed > 1 ? 's' : ''}</span>}
+              {result.reasons && <div className="text-red-400 mt-0.5 break-all">{result.reasons}</div>}
+            </div>
+          )}
+          {people.map(u => {
+            const isAgency = (u.owned_affiliate_id ?? 0) > 0;
+            const isMember = !isAgency && u.id_affiliate > 0;
+            return (
+              <div key={u.id} className="flex items-center justify-between px-3 py-1.5 text-sm hover:bg-gray-50 rounded-lg">
+                <span className="text-gray-700">
+                  {u.user_name}
+                  {isAgency && <span className="ml-1.5 text-xs text-blue-500">agence</span>}
+                  {isMember && <span className="ml-1.5 text-xs text-gray-300">membre · couvert par l'agence</span>}
+                </span>
+                <button
+                  onClick={() => generateOne(u)}
+                  disabled={busy != null}
+                  className="text-xs font-medium text-blue-600 hover:text-blue-800 disabled:opacity-40"
+                >
+                  {busy === String(u.id) ? '…' : 'Générer'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 const col = createColumnHelper<Statement>();
 
-const statusFilterFn: FilterFn<Statement> = (row, _id, filterValue: StatementStatus[]) =>
-  !filterValue.length || filterValue.includes(row.original.status);
+const statusFilterFn: FilterFn<Statement> = (row, _id, value: string[]) =>
+  !value.length || value.includes(row.original.status);
+
+const commercialFilterFn: FilterFn<Statement> = (row, _id, value: string[]) =>
+  !value.length || value.includes(String(row.original.commercialId));
 
 function SortChevrons({ sorted }: { sorted: false | 'asc' | 'desc' }) {
   return (
@@ -54,9 +195,10 @@ const columns = [
     enableColumnFilter: false,
   }),
   col.accessor('commercialName', {
+    id: 'commercial',
     header: 'Commercial',
     cell: info => <span className="font-medium text-gray-800">{info.getValue()}</span>,
-    enableColumnFilter: false,
+    filterFn: commercialFilterFn,
   }),
   col.accessor('createdAt', {
     header: 'Période',
@@ -134,47 +276,75 @@ const PAGE_SIZE = 15;
 export function StatementsListPage() {
   const navigate = useNavigate();
 
-  const [search,         setSearch]         = useState('');
-  const [activeStatuses, setActiveStatuses] = useState<Set<StatementStatus>>(new Set(DEFAULT_STATUSES));
-  const [sorting,        setSorting]        = useState<SortingState>([{ id: 'createdAt', desc: true }]);
-  const [columnFilters,  setColumnFilters]  = useState<ColumnFiltersState>([
-    { id: 'status', value: DEFAULT_STATUSES },
-  ]);
+  const [search,           setSearch]           = useState('');
+  const [activeStatuses,   setActiveStatuses]    = useState<Set<string>>(new Set(ALL_STATUSES));
+  const [activeCommercials, setActiveCommercials] = useState<Set<string>>(new Set());
+  // Catégories : on stocke les DÉCOCHÉES (défaut vide = tout coché).
+  const [excludedCats,     setExcludedCats]      = useState<Set<string>>(new Set());
+  const [sorting,          setSorting]          = useState<SortingState>([{ id: 'createdAt', desc: true }]);
 
   const { data: allStatements = [], isLoading } = useQuery<Statement[]>({
     queryKey: ['statements'],
     queryFn:  statementsApi.list,
   });
 
+  const { data: people = [] } = useQuery({
+    queryKey: ['commerciaux'],
+    queryFn: async () => (await getCommerciaux()).data,
+  });
+
+  const categoryOptions: FacetOption[] = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of allStatements) for (const c of s.categories ?? []) set.add(c);
+    return [...set].sort((a, b) => a.localeCompare(b, 'fr')).map(c => ({ value: c, label: c }));
+  }, [allStatements]);
+  const selectedCats = useMemo(
+    () => new Set(categoryOptions.map(o => o.value).filter(v => !excludedCats.has(v))),
+    [categoryOptions, excludedCats],
+  );
+
   const filtered = useMemo(() => {
-    const nonDraft = allStatements.filter(s => s.status !== 'draft');
-    if (!search.trim()) return nonDraft;
     const q = search.trim().toLowerCase();
-    return nonDraft.filter(s => s.commercialName.toLowerCase().includes(q));
-  }, [allStatements, search]);
+    return allStatements.filter(s => {
+      if (q && !s.commercialName.toLowerCase().includes(q)) return false;
+      // Match « au moins une catégorie cochée » ; les relevés sans catégorie restent visibles.
+      const cats = s.categories ?? [];
+      if (excludedCats.size && cats.length && !cats.some(c => selectedCats.has(c))) return false;
+      return true;
+    });
+  }, [allStatements, search, excludedCats, selectedCats]);
+
+  // Les facettes pilotent directement les filtres de colonnes TanStack.
+  const columnFilters: ColumnFiltersState = useMemo(() => {
+    const cf: ColumnFiltersState = [];
+    if (activeStatuses.size)    cf.push({ id: 'status',     value: [...activeStatuses] });
+    if (activeCommercials.size) cf.push({ id: 'commercial', value: [...activeCommercials] });
+    return cf;
+  }, [activeStatuses, activeCommercials]);
 
   const table = useReactTable({
     data:    filtered,
     columns,
     state:   { sorting, columnFilters },
     onSortingChange:       setSorting,
-    onColumnFiltersChange: setColumnFilters,
     getCoreRowModel:       getCoreRowModel(),
     getFilteredRowModel:   getFilteredRowModel(),
     getSortedRowModel:     getSortedRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    autoResetPageIndex: false,
     initialState: { pagination: { pageSize: PAGE_SIZE } },
   });
 
-  function toggleStatus(status: StatementStatus) {
-    const next = new Set(activeStatuses);
-    next.has(status) ? next.delete(status) : next.add(status);
-    setActiveStatuses(next);
-    const values = Array.from(next);
-    setColumnFilters(prev => {
-      const without = prev.filter(f => f.id !== 'status');
-      return values.length < ALL_STATUSES.length ? [...without, { id: 'status', value: values }] : without;
-    });
+  const statusOptions: FacetOption[] = ALL_STATUSES.map(s => ({ value: s, label: STATUS_META[s].label, dot: STATUS_META[s].dot }));
+  const commercialOptions: FacetOption[] = useMemo(
+    () => people.map(p => ({ value: String(p.id), label: `${p.user_name}${p.id_affiliate > 0 ? ' · affilié' : ''}` })),
+    [people],
+  );
+
+  function onStatuses(next: Set<string>)    { setActiveStatuses(next);    table.setPageIndex(0); }
+  function onCommercials(next: Set<string>) { setActiveCommercials(next); table.setPageIndex(0); }
+  function onCats(next: Set<string>) {
+    setExcludedCats(new Set(categoryOptions.map(o => o.value).filter(v => !next.has(v))));
     table.setPageIndex(0);
   }
 
@@ -208,24 +378,14 @@ export function StatementsListPage() {
             />
           </div>
 
-          <div className="flex items-center gap-1 bg-white border border-gray-200 shadow-sm rounded-lg p-1">
-            {ALL_STATUSES.map(s => {
-              const m = STATUS_META[s];
-              const on = activeStatuses.has(s);
-              return (
-                <button
-                  key={s}
-                  onClick={() => toggleStatus(s)}
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md transition-all ${
-                    on ? m.active : 'text-gray-400 hover:text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  {on && <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />}
-                  {m.label}
-                </button>
-              );
-            })}
-          </div>
+          <FacetedFilter label="Commercial" options={commercialOptions} selected={activeCommercials} onChange={onCommercials} searchable />
+          <FacetedFilter label="État" options={statusOptions} selected={activeStatuses} onChange={onStatuses} />
+          {categoryOptions.length > 0 && (
+            <FacetedFilter label="Catégorie" options={categoryOptions} selected={selectedCats} onChange={onCats} searchable={categoryOptions.length > 8} />
+          )}
+
+          <div className="flex-1" />
+          <GenerateMenu />
         </div>
 
         {/* Summary */}

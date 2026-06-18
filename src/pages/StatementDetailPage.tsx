@@ -1,35 +1,184 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, type KeyboardEvent } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { statementsApi, type Statement, type StatementStatus, type FeeItem } from '../api/statements';
-import { useAuth } from '../hooks/useAuth';
+import type { EstimateLineItem } from '../api/commercial';
+
+const EMPTY_EST: Record<string, EstimateLineItem[]> = {};
 
 const STATUS_LABELS: Record<StatementStatus, string> = {
-  draft:     'Brouillon',
-  submitted: 'Soumis',
-  validated: 'Validé',
+  generated: 'À valider',
+  validated: 'Validé (à accepter)',
+  contested: 'Refusé par le commercial',
+  accepted:  'Accepté',
   paid:      'Payé',
 };
 
 const STATUS_COLORS: Record<StatementStatus, string> = {
-  draft:     'bg-gray-100 text-gray-600',
-  submitted: 'bg-blue-50 text-blue-600',
+  generated: 'bg-gray-100 text-gray-600',
   validated: 'bg-amber-50 text-amber-700',
+  contested: 'bg-red-50 text-red-600',
+  accepted:  'bg-blue-50 text-blue-600',
   paid:      'bg-green-50 text-green-700',
 };
 
+// Transitions pilotées par l'ADMIN. (validated → accepted est fait par le
+// commercial, pas l'admin → pas de bouton ici.)
 const NEXT_STATUS: Partial<Record<StatementStatus, { status: StatementStatus; label: string; color: string }>> = {
-  draft:     { status: 'submitted',  label: 'Soumettre',            color: 'bg-blue-600 hover:bg-blue-700 text-white' },
-  submitted: { status: 'validated',  label: 'Valider',              color: 'bg-amber-500 hover:bg-amber-600 text-white' },
-  validated: { status: 'paid',       label: 'Marquer comme payé',   color: 'bg-green-600 hover:bg-green-700 text-white' },
+  generated: { status: 'validated',  label: 'Valider',              color: 'bg-amber-500 hover:bg-amber-600 text-white' },
+  contested: { status: 'validated',  label: 'Revalider',            color: 'bg-amber-500 hover:bg-amber-600 text-white' },
+  accepted:  { status: 'paid',       label: 'Marquer comme payé',   color: 'bg-green-600 hover:bg-green-700 text-white' },
 };
 
 function fmt(n: number) {
-  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }).format(n);
+  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
 function fmtDate(s: string) {
   return new Date(s).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+// Montant avec centimes (pour le détail du calcul, façon simulateur).
+function eur2(n: number) {
+  return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+}
+
+// Reconstitue les étapes du calcul d'une ligne (règles → HT → TVA → TTC),
+// comme le « Détail des calculs » du simulateur.
+function buildSteps(item: FeeItem): string[] {
+  const steps: string[] = [];
+  const rules = item.rulesDetail ?? [];
+  if (rules.length > 0) {
+    for (const r of rules) {
+      let detail: string;
+      if (r.op === 'multiply')      detail = `× ${(r.value ?? 1).toLocaleString('fr-FR')} → ${eur2(r.commission)}`;
+      else if (r.op === 'add')      detail = `+ ${eur2(r.value ?? r.commission)}`;
+      else if (r.op === 'subtract') detail = `− ${eur2(r.value ?? Math.abs(r.commission))}`;
+      else                          detail = eur2(r.commission);
+      steps.push(`${r.ruleName} : ${detail}`);
+    }
+    steps.push(`Commission HT : ${eur2(item.amount)}`);
+  } else {
+    steps.push(`Commission libre saisie : ${eur2(item.amount)} HT`);
+  }
+  steps.push(`TVA 20% : ${eur2(item.amount * 0.2)}`);
+  steps.push(`Commission TTC : ${eur2(item.amount * 1.2)}`);
+  return steps;
+}
+
+// Panneau déroulant : à gauche les lignes du devis (postes produits, pour
+// vérifier la commission), à droite le détail du calcul en étapes numérotées.
+function CalcDetail({ item, estimateItems }: { item: FeeItem; estimateItems?: EstimateLineItem[] }) {
+  const steps = buildSteps(item);
+  const hasLines = !!estimateItems && estimateItems.length > 0;
+  return (
+    <div className="px-5 py-4 bg-blue-50/40 border-t border-blue-100/60">
+      <div className={hasLines ? 'grid md:grid-cols-2 gap-4 items-start' : ''}>
+        {hasLines && (
+          <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
+            <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Lignes du devis</p>
+            <p className="text-[11px] text-gray-300 mb-2.5">à titre indicatif — sans correspondance ligne à ligne</p>
+            <div className="space-y-1">
+              {estimateItems!.map(li => (
+                <div key={li.id} className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="text-gray-600 truncate" title={li.material_name || li.operation_type_name}>{li.material_name || li.operation_type_name || '—'}</span>
+                  <span className="tabular-nums text-gray-400 shrink-0">{fmt(li.total_ht)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
+          <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2.5">Détail du calcul</p>
+          <ol className="space-y-1.5">
+            {steps.map((s, i) => (
+              <li key={i} className="flex items-center gap-2.5 text-sm text-gray-700">
+                <span className="shrink-0 w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">{i + 1}</span>
+                <span>{s}</span>
+              </li>
+            ))}
+          </ol>
+          {item.adjustmentComment && (
+            <p className="mt-2.5 text-xs text-amber-600">✎ Ajusté (origine {eur2(item.computedAmount ?? item.amount)}) — {item.adjustmentComment}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Ligne d'édition inline : surcharge du montant HT + justification obligatoire.
+function EditFeeItemRow({ item, colSpan, isPending, onSave, onCancel }: {
+  item: FeeItem;
+  colSpan: number;
+  isPending: boolean;
+  onSave: (amount: number, comment: string) => void;
+  onCancel: () => void;
+}) {
+  const [amount, setAmount]   = useState(String(item.amount));
+  const [comment, setComment] = useState(item.adjustmentComment ?? '');
+  const amt   = Number(amount.replace(',', '.'));
+  const valid = Number.isFinite(amt) && comment.trim().length > 0;
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && valid) onSave(amt, comment.trim());
+    if (e.key === 'Escape') onCancel();
+  };
+  return (
+    <tr>
+      <td colSpan={colSpan} className="p-0">
+        <div className="px-5 py-3.5 bg-gray-50/80 border-y border-gray-100">
+          <div className="flex items-end gap-3">
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Montant HT</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={amount}
+                  autoFocus
+                  onChange={e => setAmount(e.target.value)}
+                  onKeyDown={onKey}
+                  className="w-32 h-9 rounded-lg border border-gray-200 bg-white pl-3 pr-7 text-sm tabular-nums shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+                />
+                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">€</span>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1 flex-1 min-w-56">
+              <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Justification</label>
+              <input
+                type="text"
+                value={comment}
+                onChange={e => setComment(e.target.value)}
+                onKeyDown={onKey}
+                placeholder="Raison de l'ajustement…"
+                className="w-full h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm shadow-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+              />
+            </div>
+            <button
+              disabled={!valid || isPending}
+              onClick={() => onSave(amt, comment.trim())}
+              className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-default transition-colors"
+            >
+              {isPending ? '…' : 'Enregistrer'}
+            </button>
+            <button onClick={onCancel} className="h-9 px-3 text-sm text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
+          </div>
+          <p className="mt-2 text-[11px] text-gray-400">
+            Montant calculé par le moteur : <span className="tabular-nums">{fmt(item.computedAmount ?? item.amount)}</span> — conservé comme référence.
+          </p>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+// Chevron d'ouverture d'accordéon.
+function ExpandChevron({ open }: { open: boolean }) {
+  return (
+    <svg className={`w-3.5 h-3.5 shrink-0 transition-transform ${open ? 'rotate-90 text-gray-500' : 'text-gray-300'}`} viewBox="0 0 20 20" fill="currentColor">
+      <path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" />
+    </svg>
+  );
 }
 
 
@@ -82,11 +231,10 @@ export function StatementDetailPage() {
   const navigate    = useNavigate();
   const queryClient = useQueryClient();
   const statementId = Number(id);
-  const { identity } = useAuth();
-  const isAdmin     = identity?.role === 'admin';
 
   const [showAddItem,  setShowAddItem]  = useState(false);
   const [deleteItemId, setDeleteItemId] = useState<number | null>(null);
+  const [editingItemId, setEditingItemId] = useState<number | null>(null);
 
   const { data: statement, isLoading } = useQuery<Statement>({
     queryKey: ['statement', statementId],
@@ -94,12 +242,41 @@ export function StatementDetailPage() {
     enabled:  !isNaN(statementId),
   });
 
+  // Noms clients résolus en live depuis le CRM (les fee_items ne stockent pas le
+  // nom — seulement contact_id). Même mécanisme que la vue commercial (/enrich).
+  const { data: enriched = [] } = useQuery({
+    queryKey: ['statement-enrich', statementId],
+    queryFn:  () => statementsApi.enrich(statementId),
+    enabled:  !!statement && statement.items.length > 0,
+  });
+  const contactNameById = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const e of enriched) if (e.contactId != null && e.contactName) m.set(e.contactId, e.contactName);
+    return m;
+  }, [enriched]);
+
+  // Lignes des devis (postes produits) par project_id — pour vérifier les commissions.
+  const { data: estimateItemsRaw = EMPTY_EST } = useQuery({
+    queryKey: ['statement-estimate-items', statementId],
+    queryFn:  () => statementsApi.estimateItems(statementId),
+    enabled:  !!statement && statement.items.length > 0,
+  });
+  const estimateItemsByProject = useMemo(() => {
+    const m = new Map<number, EstimateLineItem[]>();
+    for (const [k, v] of Object.entries(estimateItemsRaw)) m.set(Number(k), v);
+    return m;
+  }, [estimateItemsRaw]);
+
   const { dealGroups, globalFeeItems, manualFeeItems } = useMemo(() => {
     if (!statement) return { dealGroups: [], globalFeeItems: [] as FeeItem[], manualFeeItems: [] as FeeItem[] };
     const dealMap = new Map<number, { dealName: string; items: FeeItem[] }>();
     const globalFeeItems: FeeItem[] = [];
     const manualFeeItems: FeeItem[] = [];
-    for (const item of statement.items) {
+    for (const raw of statement.items) {
+      // Injecte le nom client résolu (live) si le fee_item ne le stocke pas.
+      const item: FeeItem = raw.contactName || raw.contactId == null
+        ? raw
+        : { ...raw, contactName: contactNameById.get(raw.contactId) ?? null };
       if (item.type === 'manual') {
         manualFeeItems.push(item);
       } else if (item.dealProjectId !== null) {
@@ -112,7 +289,7 @@ export function StatementDetailPage() {
       }
     }
     return { dealGroups: Array.from(dealMap.entries()).map(([id, v]) => ({ dealProjectId: id, ...v })), globalFeeItems, manualFeeItems };
-  }, [statement]);
+  }, [statement, contactNameById]);
 
   const statusMutation = useMutation({
     mutationFn: (status: StatementStatus) => statementsApi.updateStatus(statementId, status),
@@ -127,26 +304,29 @@ export function StatementDetailPage() {
     },
   });
 
-  const canEdit = statement?.status === 'submitted';
+  // Admin surcharge le montant d'une ligne (avec justification) sur un relevé à valider.
+  const editItemMutation = useMutation({
+    mutationFn: ({ itemId, amount, comment }: { itemId: number; amount: number; comment: string }) =>
+      statementsApi.editFeeItem(statementId, itemId, amount, comment),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['statement', statementId] });
+      setEditingItemId(null);
+    },
+  });
+
+  // L'admin peut éditer/supprimer les lignes tant que le relevé est À VALIDER,
+  // ou quand le commercial l'a refusé (contesté) — pour corriger avant revalidation.
+  const canEdit = statement?.status === 'generated' || statement?.status === 'contested';
   const nextStep = statement ? NEXT_STATUS[statement.status] : undefined;
 
   const allItems = statement?.items ?? [];
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
-    if (allItems.length > 0) setSelected(new Set(allItems.map(i => i.id)));
-  }, [allItems.length]);
-
-  const allSelected  = allItems.length > 0 && allItems.every(i => selected.has(i.id));
-  const someSelected = allItems.some(i => selected.has(i.id));
-  const selectedTotal = allItems.filter(i => selected.has(i.id)).reduce((s, i) => s + i.amount, 0);
-
-  function toggleItem(itemId: number) {
-    setSelected(prev => { const n = new Set(prev); n.has(itemId) ? n.delete(itemId) : n.add(itemId); return n; });
+  function toggleExpand(itemId: number) {
+    setExpanded(prev => { const n = new Set(prev); n.has(itemId) ? n.delete(itemId) : n.add(itemId); return n; });
   }
-  function toggleAll() {
-    setSelected(allSelected ? new Set() : new Set(allItems.map(i => i.id)));
-  }
+
+  const totalHt = allItems.reduce((s, i) => s + i.amount, 0);
 
   return (
     <div className="p-8">
@@ -174,52 +354,41 @@ export function StatementDetailPage() {
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
-                {isAdmin && (
-                  <button
-                    onClick={() => statementsApi.downloadPdf(statementId)}
-                    className="flex items-center gap-1.5 text-sm font-medium px-3 py-1.5 rounded-lg border border-gray-200 text-gray-600 hover:border-blue-300 hover:text-blue-600 transition-colors"
-                  >
-                    <svg className="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clipRule="evenodd" />
-                    </svg>
-                    Appel à facture
-                  </button>
-                )}
                 <span className={`text-sm font-medium px-3 py-1 rounded-full ${STATUS_COLORS[statement.status]}`}>
                   {STATUS_LABELS[statement.status]}
                 </span>
               </div>
             </div>
 
+            {/* Motif de refus du commercial */}
+            {statement.status === 'contested' && (
+              <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-3 mb-6 text-sm text-red-700">
+                <p className="font-medium">Le commercial a refusé ce relevé.</p>
+                {statement.disputeComment && <p className="mt-1 text-red-600">Motif : « {statement.disputeComment} »</p>}
+                <p className="mt-1 text-xs text-red-500">Corrigez les lignes si besoin puis « Revalider » pour le renvoyer au commercial.</p>
+              </div>
+            )}
+
             {/* Stats */}
             <div className="grid grid-cols-3 gap-4 mb-8">
               <div className="bg-white rounded-xl ring-1 ring-gray-100 p-5">
-                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Lignes sélectionnées</p>
-                <p className="text-3xl font-bold text-gray-900">{selected.size} / {allItems.length}</p>
+                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Lignes</p>
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{allItems.length}</p>
               </div>
               <div className="bg-white rounded-xl ring-1 ring-gray-100 p-5">
-                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Manuels</p>
-                <p className="text-3xl font-bold text-gray-900">{manualFeeItems.length}</p>
+                <p className="text-xs font-medium text-gray-400 uppercase tracking-wide mb-1">Total HT</p>
+                <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(totalHt)}</p>
               </div>
               <div className="bg-white rounded-xl ring-1 ring-blue-100 p-5">
-                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total sélection HT</p>
-                <p className="text-3xl font-bold text-blue-600">{fmt(selectedTotal)}</p>
+                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total TTC</p>
+                <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)}</p>
               </div>
             </div>
 
             {/* Fee items — organised by section */}
             <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 overflow-hidden mb-4">
               <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={allSelected}
-                    ref={el => { if (el) el.indeterminate = !allSelected && someSelected; }}
-                    onChange={toggleAll}
-                    className="w-4 h-4 accent-blue-500 cursor-pointer"
-                  />
-                  <span className="text-xs text-gray-400">Tout sélectionner</span>
-                </label>
+                <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Lignes de commission</span>
                 {canEdit && !showAddItem && (
                   <button
                     onClick={() => setShowAddItem(true)}
@@ -250,31 +419,65 @@ export function StatementDetailPage() {
                       <table className="w-full text-sm border-collapse">
                         <tbody>
                           {dealGroups.flatMap(group =>
-                            group.items.map(item => (
+                            group.items.flatMap(item => [
                               <tr
                                 key={item.id}
-                                onClick={() => toggleItem(item.id)}
-                                className={`border-b border-gray-50 last:border-0 cursor-pointer transition-colors ${selected.has(item.id) ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'}`}
+                                className="border-b border-gray-50 last:border-0 hover:bg-gray-50 transition-colors"
                               >
-                                <td className="px-4 py-3.5 w-10" onClick={e => e.stopPropagation()}>
-                                  <input type="checkbox" checked={selected.has(item.id)} onChange={() => toggleItem(item.id)} className="w-4 h-4 accent-blue-500 cursor-pointer" />
+                                <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
+                                  <span className="inline-flex items-start gap-2">
+                                    <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                    <span>
+                                      <span className="block">{item.label}</span>
+                                      {(item.contactName || item.installDate) && (
+                                        <span className="block text-xs text-gray-400 mt-0.5">
+                                          {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `Pose ${fmtDate(item.installDate)}` : ''}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </span>
                                 </td>
-                                <td className="px-5 py-3.5 text-gray-700">{item.label}</td>
-                                <td className="px-5 py-3.5 text-right tabular-nums font-semibold text-green-700">{fmt(item.amount)}</td>
+                                <td className="px-5 py-3.5 text-right">
+                                  <div className="tabular-nums font-semibold text-gray-800">
+                                    {fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span>
+                                    {item.adjustmentComment && (
+                                      <span title={`Ajusté (origine ${fmt(item.computedAmount ?? item.amount)}) — ${item.adjustmentComment}`} className="ml-1 text-amber-500 cursor-help">✎</span>
+                                    )}
+                                  </div>
+                                  <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                                </td>
                                 {canEdit && (
-                                  <td className="px-4 py-3.5 text-right w-12" onClick={e => e.stopPropagation()}>
+                                  <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
                                     {deleteItemId === item.id ? (
                                       <span className="flex items-center justify-end gap-2 text-xs">
                                         <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
                                         <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
                                       </span>
                                     ) : (
-                                      <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                      <span className="flex items-center justify-end gap-2">
+                                        <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                        <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                      </span>
                                     )}
                                   </td>
                                 )}
-                              </tr>
-                            ))
+                              </tr>,
+                              expanded.has(item.id) && (
+                                <tr key={`d${item.id}`}>
+                                  <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                                </tr>
+                              ),
+                              editingItemId === item.id && (
+                                <EditFeeItemRow
+                                  key={`e${item.id}`}
+                                  item={item}
+                                  colSpan={canEdit ? 3 : 2}
+                                  isPending={editItemMutation.isPending}
+                                  onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
+                                  onCancel={() => setEditingItemId(null)}
+                                />
+                              ),
+                            ])
                           )}
                         </tbody>
                       </table>
@@ -289,31 +492,60 @@ export function StatementDetailPage() {
                       </div>
                       <table className="w-full text-sm border-collapse">
                         <tbody>
-                          {globalFeeItems.map(item => (
+                          {globalFeeItems.flatMap(item => [
                             <tr
                               key={item.id}
-                              onClick={() => toggleItem(item.id)}
-                              className={`border-b border-gray-50 last:border-0 cursor-pointer transition-colors ${selected.has(item.id) ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'}`}
+                              className="border-b border-gray-50 last:border-0 hover:bg-gray-50 transition-colors"
                             >
-                              <td className="px-4 py-3.5 w-10" onClick={e => e.stopPropagation()}>
-                                <input type="checkbox" checked={selected.has(item.id)} onChange={() => toggleItem(item.id)} className="w-4 h-4 accent-blue-500 cursor-pointer" />
+                              <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
+                                <span className="inline-flex items-start gap-2">
+                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <span>
+                                    <span className="block">{item.label}</span>
+                                    {(item.contactName || item.installDate) && (
+                                      <span className="block text-xs text-gray-400 mt-0.5">
+                                        {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `Pose ${fmtDate(item.installDate)}` : ''}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
                               </td>
-                              <td className="px-5 py-3.5 text-gray-700">{item.label}</td>
-                              <td className="px-5 py-3.5 text-right tabular-nums font-semibold text-green-700">{fmt(item.amount)}</td>
+                              <td className="px-5 py-3.5 text-right">
+                                <div className="tabular-nums font-semibold text-gray-800">{fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span></div>
+                                <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                              </td>
                               {canEdit && (
-                                <td className="px-4 py-3.5 text-right w-12" onClick={e => e.stopPropagation()}>
+                                <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
                                   {deleteItemId === item.id ? (
                                     <span className="flex items-center justify-end gap-2 text-xs">
                                       <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
                                       <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
                                     </span>
                                   ) : (
-                                    <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                    <span className="flex items-center justify-end gap-2">
+                                      <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                      <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                    </span>
                                   )}
                                 </td>
                               )}
-                            </tr>
-                          ))}
+                            </tr>,
+                            expanded.has(item.id) && (
+                              <tr key={`d${item.id}`}>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                              </tr>
+                            ),
+                            editingItemId === item.id && (
+                              <EditFeeItemRow
+                                key={`e${item.id}`}
+                                item={item}
+                                colSpan={canEdit ? 3 : 2}
+                                isPending={editItemMutation.isPending}
+                                onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
+                                onCancel={() => setEditingItemId(null)}
+                              />
+                            ),
+                          ])}
                         </tbody>
                       </table>
                     </>
@@ -327,33 +559,62 @@ export function StatementDetailPage() {
                       </div>
                       <table className="w-full text-sm border-collapse">
                         <tbody>
-                          {manualFeeItems.map(item => (
+                          {manualFeeItems.flatMap(item => [
                             <tr
                               key={item.id}
-                              onClick={() => toggleItem(item.id)}
-                              className={`border-b border-gray-50 last:border-0 cursor-pointer transition-colors ${selected.has(item.id) ? 'bg-white hover:bg-gray-50' : 'bg-gray-50/60 opacity-50 hover:opacity-70'}`}
+                              className="border-b border-gray-50 last:border-0 hover:bg-gray-50 transition-colors"
                             >
-                              <td className="px-4 py-3.5 w-10" onClick={e => e.stopPropagation()}>
-                                <input type="checkbox" checked={selected.has(item.id)} onChange={() => toggleItem(item.id)} className="w-4 h-4 accent-blue-500 cursor-pointer" />
+                              <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
+                                <span className="inline-flex items-start gap-2">
+                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <span>
+                                    <span className="block">{item.label}</span>
+                                    {(item.contactName || item.installDate) && (
+                                      <span className="block text-xs text-gray-400 mt-0.5">
+                                        {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `Pose ${fmtDate(item.installDate)}` : ''}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
                               </td>
-                              <td className="px-5 py-3.5 text-gray-700">{item.label}</td>
-                              <td className={`px-5 py-3.5 text-right tabular-nums font-semibold ${item.amount < 0 ? 'text-red-600' : 'text-gray-700'}`}>
-                                {fmt(item.amount)}
+                              <td className="px-5 py-3.5 text-right">
+                                <div className={`tabular-nums font-semibold ${item.amount < 0 ? 'text-red-600' : 'text-gray-700'}`}>
+                                  {fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span>
+                                </div>
+                                <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
                               </td>
                               {canEdit && (
-                                <td className="px-4 py-3.5 text-right w-12" onClick={e => e.stopPropagation()}>
+                                <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
                                   {deleteItemId === item.id ? (
                                     <span className="flex items-center justify-end gap-2 text-xs">
                                       <button onClick={() => deleteItemMutation.mutate(item.id)} className="text-red-500 hover:text-red-700 font-medium transition-colors">Confirmer</button>
                                       <button onClick={() => setDeleteItemId(null)} className="text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
                                     </span>
                                   ) : (
-                                    <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                    <span className="flex items-center justify-end gap-2">
+                                      <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                      <button onClick={() => setDeleteItemId(item.id)} className="text-gray-200 hover:text-red-400 transition-colors">✕</button>
+                                    </span>
                                   )}
                                 </td>
                               )}
-                            </tr>
-                          ))}
+                            </tr>,
+                            expanded.has(item.id) && (
+                              <tr key={`d${item.id}`}>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                              </tr>
+                            ),
+                            editingItemId === item.id && (
+                              <EditFeeItemRow
+                                key={`e${item.id}`}
+                                item={item}
+                                colSpan={canEdit ? 3 : 2}
+                                isPending={editItemMutation.isPending}
+                                onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
+                                onCancel={() => setEditingItemId(null)}
+                              />
+                            ),
+                          ])}
                         </tbody>
                       </table>
                     </>
@@ -361,8 +622,11 @@ export function StatementDetailPage() {
 
                   {/* — Total — */}
                   <div className="flex items-center justify-between px-5 py-3.5 bg-gray-50 border-t border-gray-100">
-                    <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Total sélection HT</span>
-                    <span className="text-sm font-bold text-blue-600 tabular-nums">{fmt(selectedTotal)}</span>
+                    <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Total</span>
+                    <span className="flex items-baseline gap-5">
+                      <span className="text-sm tabular-nums text-gray-500">{fmt(totalHt)} <span className="text-[10px] text-gray-400">HT</span></span>
+                      <span className="text-sm font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)} <span className="text-[10px] font-normal text-gray-400">TTC</span></span>
+                    </span>
                   </div>
                 </>
               )}

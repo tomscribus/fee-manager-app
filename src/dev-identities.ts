@@ -15,27 +15,16 @@ export interface DevIdentity {
   token: string;
 }
 
-// Builds a dev token on the fly from a typed id, so any commercial/affilié can
-// be impersonated without a hard-coded entry. For an affilié the id is the
-// id_affiliate (used for the CRM feed); we reuse it as crmuser_id so the
-// identity has a non-zero id (statements are keyed on it).
-export function devTokenFor(role: 'commercial' | 'affilié', id: number, name?: string): string {
-  return role === 'affilié'
-    ? makeDevJwt({ role: 'affilié', crmuser_id: id, id_affiliate: id, name: name ?? `Affilié ${id}` })
-    : makeDevJwt({ role: 'commercial', crmuser_id: id, name: name ?? `Commercial ${id}` });
+// Impersonne n'importe quel crmuser par son id. Le rôle ne sert qu'à séparer
+// admin / non-admin ; la consultation se fait par crmuser_id (la clé du relevé),
+// peu importe interne ou affilié — le CRM résout la population à la génération.
+export function devTokenFor(crmuserId: number, name?: string): string {
+  return makeDevJwt({ role: 'commercial', crmuser_id: crmuserId, name: name ?? `crmuser ${crmuserId}` });
 }
 
 export const DEV_IDENTITIES: DevIdentity[] = [
   {
     label: 'Admin',
     token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin' }),
-  },
-  {
-    label: 'Caroline (commercial)',
-    token: makeDevJwt({ crmuser_id: 584, name: 'Caroline Martin', role: 'commercial' }),
-  },
-  {
-    label: 'Agence Bourgoin-Jallieu (affilié)',
-    token: makeDevJwt({ role: 'affilié', crmuser_id: 515, id_affiliate: 2744, name: 'Agence Bourgoin-Jallieu' }),
   },
 ];

@@ -202,9 +202,9 @@ export function RuleSetsPage() {
     <div className="px-8 py-8 max-w-3xl">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-lg font-semibold text-gray-800">Sets de règles</h1>
+          <h1 className="text-lg font-semibold text-gray-800">Groupes de règles</h1>
           <p className="text-xs text-gray-400 mt-0.5">
-            Conditions génériques évaluées au niveau du devis. Les règles d'un set ne s'évaluent que si le set est actif et ses conditions passent.
+            Conditions génériques évaluées au niveau du devis. Les règles d'un groupe ne s'évaluent que si le groupe est actif et ses conditions passent.
           </p>
         </div>
         {!creating && (

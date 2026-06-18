@@ -4,6 +4,7 @@ import { DevBanner } from './components/DevBanner';
 import { RulesListPage } from './pages/RulesListPage';
 import { RuleFormPage } from './pages/RuleFormPage';
 import { StatementsListPage } from './pages/StatementsListPage';
+import { CommissionsPage } from './pages/CommissionsPage';
 import { StatementDetailPage } from './pages/StatementDetailPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { RuleSetsPage } from './pages/RuleSetsPage';
@@ -46,6 +47,7 @@ export default function App() {
               <Route path="/"               element={<RulesListPage />} />
               <Route path="/rules/:id"      element={<RuleFormPage />} />
               <Route path="/rule-sets"      element={<RuleSetsPage />} />
+              <Route path="/commissions"    element={<CommissionsPage />} />
               <Route path="/data-sources"   element={<DataSourcesPage />} />
               <Route path="/audit"          element={<AuditPage />} />
             </>

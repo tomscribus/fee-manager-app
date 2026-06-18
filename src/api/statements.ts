@@ -1,4 +1,4 @@
-export type StatementStatus = 'draft' | 'submitted' | 'validated' | 'paid';
+export type StatementStatus = 'generated' | 'validated' | 'contested' | 'accepted' | 'paid';
 
 export type FeeItem = {
   id: number;
@@ -8,6 +8,8 @@ export type FeeItem = {
   dealProjectId: number | null;
   dealName: string | null;
   amount: number;
+  computedAmount: number | null;     // montant moteur d'origine (avant ajustement admin)
+  adjustmentComment: string | null;  // justification de l'ajustement admin
   rulesDetail: {
     ruleId: number;
     ruleName: string;
@@ -16,6 +18,8 @@ export type FeeItem = {
     value?: number;
   }[] | null;
   quoteRef: string | null;
+  quoteDate: string | null;
+  installDate: string | null;
   contactId: number | null;
   contactName: string | null;
   categories: string[] | null;
@@ -27,6 +31,7 @@ export type Statement = {
   commercialId: number;
   commercialName: string;
   status: StatementStatus;
+  disputeComment: string | null;
   invoicePath: string | null;
   total: number;
   createdAt: string;
@@ -36,6 +41,7 @@ export type Statement = {
 };
 
 import { authHeaders, API_ORIGIN } from './http';
+import type { EstimateLineItem } from './commercial';
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_ORIGIN}/api/statements${path}`, {
@@ -44,7 +50,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error((err as { error: string }).error ?? res.statusText);
+    throw new Error(`HTTP ${res.status} — ${(err as { error: string }).error ?? res.statusText}`);
   }
   if (res.status === 204) return undefined as T;
   return res.json();
@@ -57,11 +63,34 @@ export const statementsApi = {
   get: (id: number): Promise<Statement> =>
     req(`/${id}`),
 
-  create: (commercialId: number, commercialName: string): Promise<Statement> =>
-    req('', {
+  // crmuser_ids qui ont des devis installés (candidats à un relevé) — pour ne
+  // générer que pour eux au lieu des ~581.
+  candidates: (): Promise<number[]> =>
+    req<{ data: number[] }>('/candidates').then(r => r.data),
+
+  // Génération par lot CÔTÉ SERVEUR (le worker borne le débit CRM) → fiable & rapide.
+  generateAllBatch: (people: { crmuser_id: number; name: string }[]): Promise<{ created: number; skipped: number; failed: number }> =>
+    req('/generate-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ commercial_id: commercialId, commercial_name: commercialName }),
+      body: JSON.stringify({ people }),
+    }),
+
+  // Résout les noms de contacts en live depuis le CRM (par contact_id).
+  enrich: (id: number): Promise<{ contactId: number | null; contactName: string }[]> =>
+    req(`/${id}/enrich`),
+
+  // Lignes des devis (postes produits) par project_id, depuis le CRM.
+  estimateItems: (id: number): Promise<Record<string, EstimateLineItem[]>> =>
+    req(`/${id}/estimate-items`),
+
+  // Admin génère (ou régénère) le relevé d'une personne. Feed unifié : le CRM
+  // résout la population (interne / propriétaire d'agence / membre) via le crmuser_id.
+  generate: (crmuserId: number, name: string): Promise<Statement | null> =>
+    req('/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ crmuser_id: crmuserId, name }),
     }),
 
   updateStatus: (id: number, status: StatementStatus): Promise<Statement> =>
@@ -78,23 +107,17 @@ export const statementsApi = {
       body: JSON.stringify({ label, amount }),
     }),
 
+  // Admin ajuste le montant d'une ligne (relevé à valider uniquement) avec justification.
+  editFeeItem: (statementId: number, itemId: number, amount: number, comment: string): Promise<FeeItem> =>
+    req(`/${statementId}/fee-items/${itemId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, comment }),
+    }),
+
   deleteFeeItem: (statementId: number, itemId: number): Promise<void> =>
     req(`/${statementId}/fee-items/${itemId}`, { method: 'DELETE' }),
 
   delete: (id: number): Promise<void> =>
     req(`/${id}`, { method: 'DELETE' }),
-
-  downloadPdf: async (id: number): Promise<void> => {
-    const res = await fetch(`${API_ORIGIN}/api/statements/${id}/pdf`, { headers: authHeaders() });
-    if (!res.ok) throw new Error('Impossible de télécharger le PDF');
-    const blob = await res.blob();
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href     = url;
-    a.download = `appel-facture-${String(id).padStart(4, '0')}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  },
 };

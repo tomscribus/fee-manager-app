@@ -95,7 +95,7 @@ function DataSourceForm({ initial, editingId, onSave, onCancel }: {
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
       <div>
-        <label className="block text-xs font-medium text-gray-500 mb-1">Nom de la ressource</label>
+        <label className="block text-xs font-medium text-gray-500 mb-1">Nom de la source</label>
         <input
           required
           placeholder="ex: Devis CRM"
