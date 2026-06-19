@@ -22,13 +22,13 @@ import {
 } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { getRules, updateRule, deleteRule, createRule, lintRules, lintRulesWhatIf, type LintWarning } from '../api/rules';
+import { getRules, updateRule, deleteRule, createRule, archiveRule, restoreRule, getArchivedRules, lintRules, lintRulesWhatIf, type LintWarning } from '../api/rules';
 import { getRuleSets } from '../api/rule-sets';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConclusionType, type RuleSet } from '../api/types';
 import type { CreateRulePayload, Conclusion } from '../api/types';
 
-type Rule = CreateRulePayload & { id: number; enabled: boolean; priority: number };
+type Rule = CreateRulePayload & { id: number; enabled: boolean; priority: number; archived?: boolean; currentVersionId?: number | null };
 
 function conclusionSummary(conclusion: Conclusion | null): string {
   if (!conclusion) return '—';
@@ -109,12 +109,12 @@ function RuleCard({ rule, onToggle, onNavigate, onDelete, onDuplicate, isDragOve
         className="text-gray-200 hover:text-blue-400 transition-colors text-sm leading-none opacity-0 group-hover:opacity-100 shrink-0"
       >⧉</button>
 
-      {/* Delete */}
+      {/* Archive */}
       <button
         onClick={e => { e.stopPropagation(); onDelete(); }}
-        title="Supprimer"
-        className="text-gray-200 hover:text-red-400 transition-colors text-sm leading-none opacity-0 group-hover:opacity-100 shrink-0"
-      >✕</button>
+        title="Archiver"
+        className="text-gray-200 hover:text-amber-500 transition-colors text-sm leading-none opacity-0 group-hover:opacity-100 shrink-0"
+      >🗄</button>
 
       <span className="text-gray-200 group-hover:text-gray-400 transition-colors cursor-pointer text-sm" onClick={onNavigate}>›</span>
     </div>
@@ -260,6 +260,12 @@ export function RulesListPage() {
     queryFn:  lintRules,
   });
 
+  const { data: archivedRules = [] } = useQuery<Rule[]>({
+    queryKey: ['rules-archived'],
+    queryFn:  getArchivedRules,
+  });
+  const [showArchived, setShowArchived] = useState(false);
+
   const setNameById = (id: number) => ruleSets.find(s => s.id === id)?.name ?? `Groupe ${id}`;
 
   const [ordered, setOrdered]           = useState<Rule[]>([]);
@@ -280,6 +286,7 @@ export function RulesListPage() {
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['rules'] });
     queryClient.invalidateQueries({ queryKey: ['rules-lint'] });
+    queryClient.invalidateQueries({ queryKey: ['rules-archived'] });
   };
 
   const warnKey = (w: LintWarning) =>
@@ -381,16 +388,32 @@ export function RulesListPage() {
     });
   }
 
-  async function handleDelete(rule: Rule) {
-    // Une suppression ne crée pas de chevauchement → pas de lint, juste confirmer.
+  // Archiver (retire du moteur, conserve l'historique) au lieu de supprimer.
+  async function handleArchive(rule: Rule) {
     await askConfirm({
-      title: 'Supprimer la règle',
-      message: <>Supprimer définitivement « {rule.name} » ?</>,
-      confirmLabel: 'Supprimer', confirmTone: 'red',
+      title: 'Archiver la règle',
+      message: <>Archiver « {rule.name} » ? Elle est <b>retirée du moteur</b> mais conservée dans les archivées — l'historique des relevés déjà générés reste intact.</>,
       run: async () => {
         setOrdered(prev => prev.filter(r => r.id !== rule.id));
-        await deleteRule(rule.id);
+        await archiveRule(rule.id);
       },
+    });
+  }
+
+  async function handleRestore(rule: Rule) {
+    await askConfirm({
+      title: 'Restaurer la règle',
+      message: <>Restaurer « {rule.name} » dans les règles actives ?</>,
+      run: async () => { await restoreRule(rule.id); },
+    });
+  }
+
+  async function handleHardDelete(rule: Rule) {
+    await askConfirm({
+      title: 'Supprimer définitivement',
+      message: <>Supprimer <b>définitivement</b> « {rule.name} » ? Les relevés déjà générés gardent leur snapshot (la version reste consultable), mais la règle disparaît.</>,
+      confirmLabel: 'Supprimer', confirmTone: 'red',
+      run: async () => { await deleteRule(rule.id); },
     });
   }
 
@@ -464,7 +487,7 @@ export function RulesListPage() {
               isDropTarget={activeId !== null && hoveredSetId === rs.id}
               onToggle={toggleRule}
               onNavigate={r => navigate(`/rules/${r.id}`)}
-              onDelete={handleDelete}
+              onDelete={handleArchive}
               onDuplicate={handleDuplicate}
               onAdd={() => navigate(`/rules/new?setId=${rs.id}`)}
             />
@@ -490,6 +513,32 @@ export function RulesListPage() {
             )}
           </DragOverlay>
         </DndContext>
+
+        {/* Règles archivées (retirées du moteur, conservées pour l'historique) */}
+        {archivedRules.length > 0 && (
+          <div className="mt-8">
+            <button
+              onClick={() => setShowArchived(v => !v)}
+              className="text-sm text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              {showArchived ? '▾' : '▸'} Archivées ({archivedRules.length})
+            </button>
+            {showArchived && (
+              <div className="mt-3 space-y-2">
+                {archivedRules.map(rule => (
+                  <div key={rule.id} className="flex items-center gap-3 rounded-xl border border-gray-100 bg-gray-50/60 px-4 py-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-gray-500 truncate">{rule.name}</p>
+                      <p className="text-xs text-gray-300">{setNameById(rule.ruleSetId)}</p>
+                    </div>
+                    <button onClick={() => handleRestore(rule)} className="text-xs font-medium text-blue-500 hover:text-blue-700 transition-colors">Restaurer</button>
+                    <button onClick={() => handleHardDelete(rule)} className="text-xs text-gray-300 hover:text-red-500 transition-colors">Supprimer</button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <ConfirmDialog

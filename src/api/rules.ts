@@ -32,6 +32,30 @@ export async function deleteRule(id: number): Promise<void> {
   if (!res.ok) throw new Error(await res.text());
 }
 
+export async function getArchivedRules() {
+  const res = await fetch(`${API_ORIGIN}/api/rules/archived`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+export async function archiveRule(id: number): Promise<void> {
+  const res = await fetch(`${API_ORIGIN}/api/rules/${id}/archive`, { method: 'PATCH', headers: authHeaders() });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+export async function restoreRule(id: number): Promise<void> {
+  const res = await fetch(`${API_ORIGIN}/api/rules/${id}/restore`, { method: 'PATCH', headers: authHeaders() });
+  if (!res.ok) throw new Error(await res.text());
+}
+
+// Snapshot immuable d'une version de règle (audit : « règle exacte appliquée »).
+export type RuleVersion = { id: number; ruleId: number; version: number; snapshot: unknown; createdAt: string };
+export async function getRuleVersion(versionId: number): Promise<RuleVersion> {
+  const res = await fetch(`${API_ORIGIN}/api/rules/versions/${versionId}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
 // Analyse statique des règles (chevauchements). Voir backend src/domain/rule-lint.ts.
 export type LintWarning = {
   ruleSetId: number;
