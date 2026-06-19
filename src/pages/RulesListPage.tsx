@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -22,8 +22,9 @@ import {
 } from '@dnd-kit/sortable';
 import { useDroppable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { getRules, updateRule, deleteRule, createRule } from '../api/rules';
+import { getRules, updateRule, deleteRule, createRule, lintRules, lintRulesWhatIf, type LintWarning } from '../api/rules';
 import { getRuleSets } from '../api/rule-sets';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ConclusionType, type RuleSet } from '../api/types';
 import type { CreateRulePayload, Conclusion } from '../api/types';
 
@@ -55,18 +56,6 @@ function RuleCard({ rule, onToggle, onNavigate, onDelete, onDuplicate, isDragOve
   isDragOverlay?: boolean;
   dragListeners?: React.HTMLAttributes<HTMLElement>;
 }) {
-  const [confirming, setConfirming] = useState(false);
-  const confirmRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!confirming) return;
-    function onClickOutside(e: MouseEvent) {
-      if (confirmRef.current && !confirmRef.current.contains(e.target as Node)) setConfirming(false);
-    }
-    document.addEventListener('mousedown', onClickOutside);
-    return () => document.removeEventListener('mousedown', onClickOutside);
-  }, [confirming]);
-
   const isModifier = rule.conclusion?.params.kind === ConclusionType.Modifier;
 
   return (
@@ -121,20 +110,11 @@ function RuleCard({ rule, onToggle, onNavigate, onDelete, onDuplicate, isDragOve
       >⧉</button>
 
       {/* Delete */}
-      <div ref={confirmRef} className="relative shrink-0">
-        {confirming ? (
-          <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
-            <span className="text-xs text-gray-400">Supprimer ?</span>
-            <button onClick={() => { onDelete(); setConfirming(false); }} className="text-xs font-medium text-red-500 hover:text-red-600 transition-colors">Oui</button>
-            <button onClick={() => setConfirming(false)} className="text-xs text-gray-300 hover:text-gray-500 transition-colors">Non</button>
-          </div>
-        ) : (
-          <button
-            onClick={e => { e.stopPropagation(); setConfirming(true); }}
-            className="text-gray-200 hover:text-red-400 transition-colors text-sm leading-none opacity-0 group-hover:opacity-100"
-          >✕</button>
-        )}
-      </div>
+      <button
+        onClick={e => { e.stopPropagation(); onDelete(); }}
+        title="Supprimer"
+        className="text-gray-200 hover:text-red-400 transition-colors text-sm leading-none opacity-0 group-hover:opacity-100 shrink-0"
+      >✕</button>
 
       <span className="text-gray-200 group-hover:text-gray-400 transition-colors cursor-pointer text-sm" onClick={onNavigate}>›</span>
     </div>
@@ -275,6 +255,13 @@ export function RulesListPage() {
     queryFn:  getRuleSets,
   });
 
+  const { data: lintWarnings = [] } = useQuery<LintWarning[]>({
+    queryKey: ['rules-lint'],
+    queryFn:  lintRules,
+  });
+
+  const setNameById = (id: number) => ruleSets.find(s => s.id === id)?.name ?? `Groupe ${id}`;
+
   const [ordered, setOrdered]           = useState<Rule[]>([]);
   const [activeId, setActiveId]         = useState<UniqueIdentifier | null>(null);
   const [hoveredSetId, setHoveredSetId] = useState<number | null>(null);
@@ -283,6 +270,40 @@ export function RulesListPage() {
 
   const sensors  = useSensors(useSensor(PointerSensor));
   const activeRule = activeId != null ? ordered.find(r => r.id === activeId) ?? null : null;
+
+  // ── Confirmation centralisée ──────────────────────────────────────────────
+  type Pending = { title: string; message: ReactNode; warnings: LintWarning[];
+    confirmLabel?: string; confirmTone?: 'blue' | 'red'; run: () => Promise<void> };
+  const [pending, setPending]       = useState<Pending | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['rules'] });
+    queryClient.invalidateQueries({ queryKey: ['rules-lint'] });
+  };
+
+  const warnKey = (w: LintWarning) =>
+    `${w.kind}:${w.ruleSetId}:${[w.ruleA.id, w.ruleB.id].sort((a, b) => a - b).join('-')}`;
+
+  // Ouvre la modale ; si `projected` est fourni, lint « et-si » et n'affiche que
+  // les chevauchements que la modification INTRODUIT (delta vs état courant).
+  async function askConfirm(o: Omit<Pending, 'warnings'> & { projected?: Rule[] }) {
+    let warnings: LintWarning[] = [];
+    if (o.projected) {
+      try {
+        const current = new Set(lintWarnings.map(warnKey));
+        warnings = (await lintRulesWhatIf(o.projected)).filter(w => !current.has(warnKey(w)));
+      } catch { /* lint best-effort, ne bloque pas */ }
+    }
+    setPending({ title: o.title, message: o.message, warnings, confirmLabel: o.confirmLabel, confirmTone: o.confirmTone, run: o.run });
+  }
+
+  async function runPending() {
+    if (!pending) return;
+    setConfirmBusy(true);
+    try { await pending.run(); refresh(); }
+    finally { setConfirmBusy(false); setPending(null); }
+  }
 
   function handleDragStart(event: DragStartEvent) {
     setActiveId(event.active.id);
@@ -305,48 +326,84 @@ export function RulesListPage() {
     const targetSetId = getTargetSetId(over.id, ordered);
     if (targetSetId === null) return;
 
+    // Déplacement vers un AUTRE groupe.
     if (targetSetId !== sourceRule.ruleSetId) {
-      setOrdered(prev => prev.map(r => r.id === active.id ? { ...r, ruleSetId: targetSetId } : r));
-      await updateRule(sourceRule.id, { ruleSetId: targetSetId });
-      queryClient.invalidateQueries({ queryKey: ['rules'] });
+      const projected = ordered.map(r => r.id === active.id ? { ...r, ruleSetId: targetSetId } : r);
+      await askConfirm({
+        title: 'Déplacer la règle',
+        message: <>Déplacer « {sourceRule.name} » vers <b>{setNameById(targetSetId)}</b> ?</>,
+        projected,
+        run: async () => {
+          setOrdered(projected);
+          await updateRule(sourceRule.id, { ruleSetId: targetSetId });
+        },
+      });
       return;
     }
 
+    // Réordonnancement (priorités) dans le même groupe.
     const setRules  = ordered.filter(r => r.ruleSetId === sourceRule.ruleSetId);
     const from = setRules.findIndex(r => r.id === active.id);
     const to   = setRules.findIndex(r => r.id === over.id);
     if (from === -1 || to === -1) return;
 
     const reordered = arrayMove(setRules, from, to);
-    setOrdered(prev => [
-      ...prev.filter(r => r.ruleSetId !== sourceRule.ruleSetId),
-      ...reordered,
-    ]);
-
     const updates = reordered
       .map((rule, index) => ({ rule, priority: reordered.length - index }))
       .filter(({ rule, priority }) => rule.priority !== priority);
+    const newOrder = [...ordered.filter(r => r.ruleSetId !== sourceRule.ruleSetId), ...reordered];
+    const projected = newOrder.map(r => {
+      const u = updates.find(u => u.rule.id === r.id);
+      return u ? { ...r, priority: u.priority } : r;
+    });
 
-    await Promise.all(updates.map(({ rule, priority }) => updateRule(rule.id, { priority })));
-    queryClient.invalidateQueries({ queryKey: ['rules'] });
+    await askConfirm({
+      title: 'Réordonner les règles',
+      message: <>Modifier l'ordre (priorité) dans <b>{setNameById(sourceRule.ruleSetId)}</b> ?</>,
+      projected,
+      run: async () => {
+        setOrdered(projected);
+        await Promise.all(updates.map(({ rule, priority }) => updateRule(rule.id, { priority })));
+      },
+    });
   }
 
   async function toggleRule(rule: Rule) {
-    setOrdered(prev => prev.map(r => r.id === rule.id ? { ...r, enabled: !r.enabled } : r));
-    await updateRule(rule.id, { enabled: !rule.enabled });
-    queryClient.invalidateQueries({ queryKey: ['rules'] });
+    const projected = ordered.map(r => r.id === rule.id ? { ...r, enabled: !r.enabled } : r);
+    await askConfirm({
+      title: rule.enabled ? 'Désactiver la règle' : 'Activer la règle',
+      message: <>{rule.enabled ? 'Désactiver' : 'Activer'} « {rule.name} » ?</>,
+      projected,
+      run: async () => {
+        setOrdered(projected);
+        await updateRule(rule.id, { enabled: !rule.enabled });
+      },
+    });
   }
 
   async function handleDelete(rule: Rule) {
-    setOrdered(prev => prev.filter(r => r.id !== rule.id));
-    await deleteRule(rule.id);
-    queryClient.invalidateQueries({ queryKey: ['rules'] });
+    // Une suppression ne crée pas de chevauchement → pas de lint, juste confirmer.
+    await askConfirm({
+      title: 'Supprimer la règle',
+      message: <>Supprimer définitivement « {rule.name} » ?</>,
+      confirmLabel: 'Supprimer', confirmTone: 'red',
+      run: async () => {
+        setOrdered(prev => prev.filter(r => r.id !== rule.id));
+        await deleteRule(rule.id);
+      },
+    });
   }
 
   async function handleDuplicate(rule: Rule) {
     const { id: _id, enabled: _e, priority: _p, ...payload } = rule;
-    await createRule({ ...payload, name: `Copie de ${rule.name}` });
-    queryClient.invalidateQueries({ queryKey: ['rules'] });
+    const name = `Copie de ${rule.name}`;
+    const projected = [...ordered, { ...rule, id: -Date.now(), name }];
+    await askConfirm({
+      title: 'Dupliquer la règle',
+      message: <>Créer « {name} » ?</>,
+      projected,
+      run: async () => { await createRule({ ...payload, name }); },
+    });
   }
 
   return (
@@ -355,6 +412,24 @@ export function RulesListPage() {
         <div className="mb-8">
           <h1 className="text-2xl font-bold text-gray-800">Règles</h1>
         </div>
+
+        {lintWarnings.length > 0 && (
+          <div className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
+            <p className="text-sm font-semibold text-amber-800">
+              ⚠️ {lintWarnings.length} chevauchement{lintWarnings.length > 1 ? 's' : ''} détecté{lintWarnings.length > 1 ? 's' : ''}
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {lintWarnings.map((w, i) => (
+                <li key={i} className="text-xs text-amber-700">
+                  <span className="font-medium">[{setNameById(w.ruleSetId)}]</span>{' '}
+                  {w.kind === 'modifier_overlap' ? 'Modificateurs cumulables' : 'Productrices ambiguës'} :{' '}
+                  « {w.ruleA.name} » × « {w.ruleB.name} »
+                  {w.fields.length > 0 && <span className="text-amber-500"> — champs : {w.fields.join(', ')}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {isLoading && (
           <div className="rounded-2xl border border-gray-100 bg-white p-12 text-center text-gray-300 text-sm">
@@ -416,6 +491,19 @@ export function RulesListPage() {
           </DragOverlay>
         </DndContext>
       </div>
+
+      <ConfirmDialog
+        open={pending !== null}
+        title={pending?.title ?? ''}
+        message={pending?.message}
+        warnings={pending?.warnings}
+        setName={setNameById}
+        confirmLabel={pending?.confirmLabel}
+        confirmTone={pending?.confirmTone}
+        busy={confirmBusy}
+        onConfirm={runPending}
+        onCancel={() => { if (!confirmBusy) setPending(null); }}
+      />
     </div>
   );
 }

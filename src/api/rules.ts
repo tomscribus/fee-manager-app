@@ -31,3 +31,30 @@ export async function deleteRule(id: number): Promise<void> {
   const res = await fetch(`${API_ORIGIN}/api/rules/${id}`, { method: 'DELETE', headers: authHeaders() });
   if (!res.ok) throw new Error(await res.text());
 }
+
+// Analyse statique des règles (chevauchements). Voir backend src/domain/rule-lint.ts.
+export type LintWarning = {
+  ruleSetId: number;
+  kind: 'modifier_overlap' | 'producing_ambiguous';
+  ruleA: { id: number; name: string };
+  ruleB: { id: number; name: string };
+  fields: string[];
+  detail: string;
+};
+
+export async function lintRules(): Promise<LintWarning[]> {
+  const res = await fetch(`${API_ORIGIN}/api/rules/lint`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json() as { warnings: LintWarning[] }).warnings;
+}
+
+// Lint d'un état HYPOTHÉTIQUE de règles (pour avertir avant d'appliquer une modif).
+export async function lintRulesWhatIf(rules: unknown[]): Promise<LintWarning[]> {
+  const res = await fetch(`${API_ORIGIN}/api/rules/lint`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ rules }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return (await res.json() as { warnings: LintWarning[] }).warnings;
+}
