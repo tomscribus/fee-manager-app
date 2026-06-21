@@ -80,6 +80,13 @@ export const statementsApi = {
   enrich: (id: number): Promise<{ contactId: number | null; contactName: string }[]> =>
     req(`/${id}/enrich`),
 
+  // Récupère la facture déposée (fichier) → object URL à ouvrir dans un onglet.
+  invoiceUrl: async (id: number): Promise<string> => {
+    const res = await fetch(`${API_ORIGIN}/api/statements/${id}/invoice`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return URL.createObjectURL(await res.blob());
+  },
+
   // Lignes des devis (postes produits) par project_id, depuis le CRM.
   estimateItems: (id: number): Promise<Record<string, EstimateLineItem[]>> =>
     req(`/${id}/estimate-items`),

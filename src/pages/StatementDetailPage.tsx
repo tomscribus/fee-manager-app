@@ -589,9 +589,23 @@ export function StatementDetailPage() {
             {/* Invoice upload */}
             <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5 mb-4">
               <h2 className="text-sm font-semibold text-gray-700 mb-3">Facture</h2>
-              {/* Admin: consultation only — the invoice is uploaded by the payee. */}
+              {/* Admin: consultation — la facture est déposée par le bénéficiaire. */}
               {statement.invoicePath ? (
-                <span className="text-sm text-gray-600 font-medium">{statement.invoicePath.split('/').pop()}</span>
+                <button
+                  onClick={async () => {
+                    const w = window.open('', '_blank');
+                    try {
+                      const url = await statementsApi.invoiceUrl(statementId);
+                      if (w) w.location.href = url; else window.open(url, '_blank');
+                    } catch {
+                      w?.close();
+                      alert("Impossible d'ouvrir la facture.");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors"
+                >
+                  📄 {statement.invoicePath.split('/').pop()} <span className="text-xs text-gray-400">— ouvrir</span>
+                </button>
               ) : (
                 <p className="text-sm text-gray-400 italic">Aucune facture déposée</p>
               )}
