@@ -68,7 +68,16 @@ function buildSteps(item: FeeItem): string[] {
 
 // Panneau déroulant : à gauche les lignes du devis (postes produits, pour
 // vérifier la commission), à droite le détail du calcul en étapes numérotées.
-function CalcDetail({ item, estimateItems }: { item: FeeItem; estimateItems?: EstimateLineItem[] }) {
+function CalcDetail({ item, estimateItems, canEdit, isEditing, isPending, onStartEdit, onSave, onCancel }: {
+  item: FeeItem;
+  estimateItems?: EstimateLineItem[];
+  canEdit: boolean;
+  isEditing: boolean;
+  isPending: boolean;
+  onStartEdit: () => void;
+  onSave: (amount: number, comment: string) => void;
+  onCancel: () => void;
+}) {
   const steps = buildSteps(item);
   const hasLines = !!estimateItems && estimateItems.length > 0;
   return (
@@ -98,8 +107,19 @@ function CalcDetail({ item, estimateItems }: { item: FeeItem; estimateItems?: Es
               </li>
             ))}
           </ol>
-          {item.adjustmentComment && (
-            <p className="mt-2.5 text-xs text-amber-600">✎ Ajusté (origine {eur2(item.computedAmount ?? item.amount)}) — {item.adjustmentComment}</p>
+          {isEditing ? (
+            <FeeItemEditForm item={item} isPending={isPending} onSave={onSave} onCancel={onCancel} />
+          ) : (
+            <>
+              {item.adjustmentComment && (
+                <p className="mt-2.5 text-xs text-amber-600">✎ Ajusté (origine {eur2(item.computedAmount ?? item.amount)}) — {item.adjustmentComment}</p>
+              )}
+              {canEdit && (
+                <button onClick={onStartEdit} className="mt-2.5 text-xs font-medium text-blue-500 hover:text-blue-700 transition-colors">
+                  ✎ {item.adjustmentComment ? 'Modifier la surcharge' : 'Surcharger le montant'}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -107,10 +127,10 @@ function CalcDetail({ item, estimateItems }: { item: FeeItem; estimateItems?: Es
   );
 }
 
-// Ligne d'édition inline : surcharge du montant HT + justification obligatoire.
-function EditFeeItemRow({ item, colSpan, isPending, onSave, onCancel }: {
+// Formulaire de surcharge (montant HT + justification), affiché DANS le panneau
+// « Détail du calcul » (même section que le recap des règles).
+function FeeItemEditForm({ item, isPending, onSave, onCancel }: {
   item: FeeItem;
-  colSpan: number;
   isPending: boolean;
   onSave: (amount: number, comment: string) => void;
   onCancel: () => void;
@@ -124,51 +144,47 @@ function EditFeeItemRow({ item, colSpan, isPending, onSave, onCancel }: {
     if (e.key === 'Escape') onCancel();
   };
   return (
-    <tr>
-      <td colSpan={colSpan} className="p-0">
-        <div className="px-5 py-3.5 bg-gray-50/80 border-y border-gray-100">
-          <div className="flex items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Montant HT</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={amount}
-                  autoFocus
-                  onChange={e => setAmount(e.target.value)}
-                  onKeyDown={onKey}
-                  className="w-32 h-9 rounded-lg border border-gray-200 bg-white pl-3 pr-7 text-sm tabular-nums shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
-                />
-                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">€</span>
-              </div>
-            </div>
-            <div className="flex flex-col gap-1 flex-1 min-w-56">
-              <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Justification</label>
-              <input
-                type="text"
-                value={comment}
-                onChange={e => setComment(e.target.value)}
-                onKeyDown={onKey}
-                placeholder="Raison de l'ajustement…"
-                className="w-full h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm shadow-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
-              />
-            </div>
-            <button
-              disabled={!valid || isPending}
-              onClick={() => onSave(amt, comment.trim())}
-              className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-default transition-colors"
-            >
-              {isPending ? '…' : 'Enregistrer'}
-            </button>
-            <button onClick={onCancel} className="h-9 px-3 text-sm text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
+    <div className="mt-3 pt-3 border-t border-gray-100">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-col gap-1">
+          <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Montant HT</label>
+          <div className="relative">
+            <input
+              type="text"
+              inputMode="decimal"
+              value={amount}
+              autoFocus
+              onChange={e => setAmount(e.target.value)}
+              onKeyDown={onKey}
+              className="w-32 h-9 rounded-lg border border-gray-200 bg-white pl-3 pr-7 text-sm tabular-nums shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+            />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm">€</span>
           </div>
-          <p className="mt-2 text-[11px] text-gray-400">
-            Montant calculé par le moteur : <span className="tabular-nums">{fmt(item.computedAmount ?? item.amount)}</span> — conservé comme référence.
-          </p>
         </div>
-      </td>
-    </tr>
+        <div className="flex flex-col gap-1 flex-1 min-w-48">
+          <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wide">Justification</label>
+          <input
+            type="text"
+            value={comment}
+            onChange={e => setComment(e.target.value)}
+            onKeyDown={onKey}
+            placeholder="Raison de l'ajustement…"
+            className="w-full h-9 rounded-lg border border-gray-200 bg-white px-3 text-sm shadow-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all"
+          />
+        </div>
+        <button
+          disabled={!valid || isPending}
+          onClick={() => onSave(amt, comment.trim())}
+          className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm disabled:opacity-40 disabled:cursor-default transition-colors"
+        >
+          {isPending ? '…' : 'Enregistrer'}
+        </button>
+        <button onClick={onCancel} className="h-9 px-3 text-sm text-gray-400 hover:text-gray-600 transition-colors">Annuler</button>
+      </div>
+      <p className="mt-2 text-[11px] text-gray-400">
+        Montant calculé par le moteur : <span className="tabular-nums">{fmt(item.computedAmount ?? item.amount)}</span> — conservé comme référence.
+      </p>
+    </div>
   );
 }
 
@@ -317,6 +333,13 @@ export function StatementDetailPage() {
     setExpanded(prev => { const n = new Set(prev); n.has(itemId) ? n.delete(itemId) : n.add(itemId); return n; });
   }
 
+  // Lance l'édition d'une ligne : on déplie son panneau (le formulaire de
+  // surcharge vit DANS le « Détail du calcul ») et on passe en mode édition.
+  function startEdit(itemId: number) {
+    setExpanded(prev => new Set(prev).add(itemId));
+    setEditingItemId(itemId);
+  }
+
   const totalHt = allItems.reduce((s, i) => s + i.amount, 0);
 
   return (
@@ -439,24 +462,14 @@ export function StatementDetailPage() {
                                 </td>
                                 {canEdit && (
                                   <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                    <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                    <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                   </td>
                                 )}
                               </tr>,
                               expanded.has(item.id) && (
                                 <tr key={`d${item.id}`}>
-                                  <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                                  <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                                 </tr>
-                              ),
-                              editingItemId === item.id && (
-                                <EditFeeItemRow
-                                  key={`e${item.id}`}
-                                  item={item}
-                                  colSpan={canEdit ? 3 : 2}
-                                  isPending={editItemMutation.isPending}
-                                  onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
-                                  onCancel={() => setEditingItemId(null)}
-                                />
                               ),
                             ])
                           )}
@@ -497,24 +510,14 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                 </td>
                               )}
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
-                            ),
-                            editingItemId === item.id && (
-                              <EditFeeItemRow
-                                key={`e${item.id}`}
-                                item={item}
-                                colSpan={canEdit ? 3 : 2}
-                                isPending={editItemMutation.isPending}
-                                onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
-                                onCancel={() => setEditingItemId(null)}
-                              />
                             ),
                           ])}
                         </tbody>
@@ -556,24 +559,14 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  <button onClick={() => setEditingItemId(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
                                 </td>
                               )}
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} /></td>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
-                            ),
-                            editingItemId === item.id && (
-                              <EditFeeItemRow
-                                key={`e${item.id}`}
-                                item={item}
-                                colSpan={canEdit ? 3 : 2}
-                                isPending={editItemMutation.isPending}
-                                onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })}
-                                onCancel={() => setEditingItemId(null)}
-                              />
                             ),
                           ])}
                         </tbody>
