@@ -125,6 +125,117 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   const isValidated = statement?.status === 'validated';
   const isContested = statement?.status === 'contested';
 
+  // Note de commission (PDF) : document d'aide à l'édition de la facture — le
+  // commercial y reproduit EXACTEMENT ces lignes/montants (vérifiés par l'OCR).
+  // Vrai PDF téléchargeable (pdfmake, chargé à la demande).
+  async function printAppelFacture() {
+    if (!statement) return;
+    const periode = new Date(statement.createdAt).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    const perimetre = [...new Set(rows.flatMap(r => r.item.categories ?? []))].join(', ');
+    const num = String(statement.id).padStart(4, '0');
+    // Intl fr-FR utilise une espace fine insécable (U+202F) absente de la police
+    // pdfmake → on la normalise en espace normale pour le PDF.
+    const money = (n: number) => fmt(n).replace(/[\u202f\u00a0]/g, ' ');
+
+    // Détail de calcul PRÉCIS : nom de règle + montant produit / facteur appliqué.
+    const calcDetail = (rd: { ruleName: string; commission: number; op?: 'multiply' | 'add' | 'subtract'; value?: number }[] | null | undefined) =>
+      (rd ?? []).map(r =>
+        r.op === 'multiply' ? `${r.ruleName} ×${r.value ?? 1}` :
+        r.op === 'add'      ? `${r.ruleName} +${money(r.value ?? r.commission)}` :
+        r.op === 'subtract' ? `${r.ruleName} −${money(r.value ?? Math.abs(r.commission))}` :
+        `${r.ruleName} ${money(r.commission)}`,
+      ).join('  ·  ');
+
+    const NAVY = '#16243d', BLUE = '#2563eb', GREY = '#9ca3af';
+    const body: unknown[][] = [[
+      { text: 'N°', fillColor: NAVY, color: '#fff', bold: true },
+      { text: 'ID client', fillColor: NAVY, color: '#fff', bold: true },
+      { text: 'Nom client', fillColor: NAVY, color: '#fff', bold: true },
+      { text: 'Désignation', fillColor: NAVY, color: '#fff', bold: true },
+      { text: 'Commission HT', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' },
+      { text: 'Commission TTC', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' },
+    ]];
+    rows.forEach((r, i) => {
+      const hint = calcDetail(r.item.rulesDetail);
+      body.push([
+        { text: String(i + 1), color: GREY },
+        { text: r.item.contactId ? String(r.item.contactId) : '—', color: BLUE, bold: true },
+        { text: r.enriched?.contactName || '—', bold: true, color: '#111827' },
+        { stack: [{ text: r.item.label }, ...(hint ? [{ text: hint, color: GREY, fontSize: 8, margin: [0, 2, 0, 0] }] : [])] },
+        { text: money(r.item.amount), alignment: 'right', noWrap: true },
+        { text: money(r.item.amount * 1.2), alignment: 'right', noWrap: true },
+      ]);
+    });
+
+    const docDefinition = {
+      pageSize: 'A4',
+      pageMargins: [40, 40, 40, 48],
+      defaultStyle: { fontSize: 10, color: '#374151', lineHeight: 1.15 },
+      content: [
+        {
+          columns: [
+            {
+              width: '*',
+              stack: [
+                { text: statement.commercialName, fontSize: 16, bold: true, color: '#111827' },
+                ...(perimetre ? [{ text: [{ text: 'Périmètre : ', color: '#6b7280' }, { text: perimetre, bold: true }], margin: [0, 6, 0, 0] }] : []),
+              ],
+            },
+            {
+              width: 'auto',
+              stack: [
+                { text: 'NOTE DE COMMISSION', fontSize: 17, bold: true, color: BLUE, alignment: 'right' },
+                { text: `N° ${num}`, bold: true, alignment: 'right', margin: [0, 6, 0, 0], color: '#111827' },
+                { text: `Date : ${fmtDate(statement.createdAt)}`, color: '#6b7280', alignment: 'right' },
+                { text: `Période : ${periode}`, color: '#6b7280', alignment: 'right' },
+              ],
+            },
+          ],
+        },
+        { canvas: [{ type: 'rect', x: 0, y: 0, w: 257, h: 3, color: BLUE }, { type: 'rect', x: 257, y: 0, w: 258, h: 3, color: '#f59e0b' }], margin: [0, 18, 0, 20] },
+        { text: "À L'ATTENTION DE", fontSize: 9, color: GREY, characterSpacing: 1 },
+        { text: 'AMG FACADES / GROUPE VERLAINE', bold: true, fontSize: 13, color: '#111827', margin: [0, 4, 0, 0] },
+        { text: '76 AVENUE DE MARSEILLE\n26000 VALENCE', color: '#374151', margin: [0, 2, 0, 0] },
+        {
+          table: { widths: ['*'], body: [[{
+            text: [{ text: 'Pour accepter ce relevé : ', bold: true }, { text: '1) éditez votre facture en y reportant exactement les lignes et montants ci-dessous ; 2) déposez-la dans votre espace en ligne. La facture est contrôlée automatiquement, ligne par ligne, avant acceptation.' }],
+            color: '#b91c1c', alignment: 'center', fontSize: 10,
+          }]] },
+          layout: { fillColor: () => '#fef2f2', hLineColor: () => '#fecaca', vLineColor: () => '#fecaca', hLineWidth: () => 1, vLineWidth: () => 1, paddingLeft: () => 14, paddingRight: () => 14, paddingTop: () => 10, paddingBottom: () => 10 },
+          margin: [0, 22, 0, 22],
+        },
+        {
+          table: { headerRows: 1, widths: ['auto', 'auto', 'auto', '*', 'auto', 'auto'], body },
+          layout: { hLineColor: () => '#eef0f3', vLineColor: () => '#eef0f3', hLineWidth: (i: number) => (i === 1 ? 0 : 0.8), vLineWidth: () => 0, paddingTop: () => 8, paddingBottom: () => 8, paddingLeft: () => 8, paddingRight: () => 8 },
+        },
+        {
+          table: { widths: ['*', 'auto'], body: [
+            [{ text: 'Total HT', alignment: 'right', bold: true }, { text: money(totalHt), alignment: 'right', bold: true, noWrap: true }],
+            [{ text: 'TVA 20 %', alignment: 'right', bold: true }, { text: money(totalHt * 0.2), alignment: 'right', noWrap: true }],
+            [{ text: 'TOTAL TTC', alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827' }, { text: money(totalHt * 1.2), alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827', noWrap: true }],
+          ] },
+          layout: 'noBorders',
+          margin: [0, 10, 0, 0],
+        },
+      ],
+    };
+
+    try {
+      const [pdfMakeMod, vfs] = await Promise.all([
+        import('pdfmake/build/pdfmake'),
+        import('pdfmake/build/vfs_fonts'),
+      ]);
+      const pm = ((pdfMakeMod as { default?: unknown }).default ?? pdfMakeMod) as unknown as {
+        vfs: unknown;
+        createPdf: (d: unknown) => { download: (n: string) => void };
+      };
+      pm.vfs = (vfs as { default?: unknown }).default ?? vfs;
+      pm.createPdf(docDefinition).download(`note-commission-${num}.pdf`);
+    } catch {
+      alert('Impossible de générer le PDF.');
+    }
+  }
+
   if (!token) return <Navigate to="/statements" replace />;
 
   return (
@@ -161,6 +272,14 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
+                {statement.items.length > 0 && (
+                  <button
+                    onClick={printAppelFacture}
+                    className="text-sm font-medium px-4 py-2 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
+                  >
+                    📄 Appel à facture
+                  </button>
+                )}
                 <span className={`text-sm font-medium px-3 py-1 rounded-full ${STATUS_COLORS[statement.status]}`}>
                   {STATUS_LABELS[statement.status]}
                 </span>
@@ -339,6 +458,10 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {isValidated && (
               <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5 space-y-4">
                 <h2 className="text-sm font-semibold text-gray-700">Uploader votre facture</h2>
+
+                <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 text-xs text-blue-800 leading-relaxed">
+                  <span className="font-semibold">Pour accepter ce relevé :</span> 1) éditez votre facture en y reportant exactement les lignes et montants du relevé (bouton <span className="font-medium">« Appel à facture »</span> en haut) ; 2) déposez-la ci-dessous. La facture est contrôlée automatiquement, ligne par ligne, avant acceptation.
+                </div>
 
                 {statement.invoicePath ? (
                   <div className="flex items-center justify-between">
