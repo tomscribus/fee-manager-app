@@ -9,7 +9,9 @@ export const SSO_MODE = !DEV_AUTH_ENABLED;
 
 const IDP          = 'https://id.groupeverlaine.com';
 const CLIENT_ID    = 'fees.groupeverlaine.com';
-const REDIRECT_URI = `${window.location.origin}/auth/callback`;
+// redirect_uri ENREGISTRÉ pour l'app Fees (fixe, pas window.location.origin :
+// l'IdP le valide, et un accès via un autre domaine casserait sinon l'OAuth).
+const REDIRECT_URI = 'https://fees.groupeverlaine.com/auth/callback';
 
 const TOKEN_KEY    = 'commercial_token';      // access token (réutilise la clé existante → authHeaders inchangé)
 const REFRESH_KEY  = 'fees.refresh';

@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom';
+import { SSO_MODE, ssoLogout } from '../auth/sso';
 
 const ADMIN_NAV = [
   { to: '/commissions',  label: 'Commissions', icon: '💶', end: true },
@@ -52,9 +53,18 @@ export function Layout({ children, role, name }: Props) {
           ))}
         </nav>
 
-        {name && (
-          <div className="px-3 py-4 border-t border-gray-100">
-            <p className="px-3 py-1 text-xs text-gray-400 truncate">{name}</p>
+        {(name || SSO_MODE) && (
+          <div className="px-3 py-4 border-t border-gray-100 space-y-1">
+            {name && <p className="px-3 py-1 text-xs text-gray-400 truncate">{name}</p>}
+            {SSO_MODE && (
+              <button
+                onClick={() => ssoLogout()}
+                className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-800 transition-colors"
+              >
+                <span className="text-base leading-none">↩</span>
+                Déconnexion
+              </button>
+            )}
           </div>
         )}
       </aside>
