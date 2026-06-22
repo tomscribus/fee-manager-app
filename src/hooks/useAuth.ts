@@ -1,5 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { DEV_IDENTITIES, DEV_AUTH_ENABLED } from '../dev-identities';
+import { SSO_MODE } from '../auth/sso';
+import { apiFetch, authHeaders, API_ORIGIN } from '../api/http';
 
 export type Identity = { id: number; name: string; role: string };
 
@@ -38,10 +40,24 @@ export function useAuth() {
     return '';
   });
 
-  const identity = useMemo<Identity | null>(() => {
-    if (!token) return null;
-    const claims = decodeJwtClaims(token);
-    return claims ? claimsToIdentity(claims) : null;
+  // Dev : identité décodée du token (synchrone). SSO : le token Fees ne porte pas
+  // crmuser_id/role en clair → on la résout via le backend (/api/me).
+  const [identity, setIdentity] = useState<Identity | null>(() =>
+    SSO_MODE || !token ? null : claimsToIdentity(decodeJwtClaims(token) ?? {}),
+  );
+
+  useEffect(() => {
+    if (!SSO_MODE) {
+      setIdentity(token ? claimsToIdentity(decodeJwtClaims(token) ?? {}) : null);
+      return;
+    }
+    if (!token) { setIdentity(null); return; }
+    let alive = true;
+    apiFetch(`${API_ORIGIN}/api/me`, { headers: authHeaders() })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: Identity | null) => { if (alive) setIdentity(d && d.id ? { id: d.id, name: d.name, role: d.role } : null); })
+      .catch(() => { if (alive) setIdentity(null); });
+    return () => { alive = false; };
   }, [token]);
 
   function login(t: string) {

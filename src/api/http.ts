@@ -5,9 +5,15 @@ export function authHeaders(extra: Record<string, string> = {}): Record<string, 
   return { Authorization: `Bearer ${token}`, ...extra };
 }
 
-// Wrapper fetch commun à toute l'app : `credentials: 'include'` pour que le cookie
-// SSO `id_at` (Domain=.groupeverlaine.com) soit envoyé en cross-origin. À coupler
-// avec le CORS `credentials: true` + origine explicite côté Worker.
-export function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  return fetch(input, { ...init, credentials: 'include' });
+// Wrapper fetch commun à toute l'app. En SSO, retry-on-401 : si l'access token a
+// expiré, on le re-mint via le refresh token et on rejoue la requête une fois.
+import { SSO_MODE, refreshAccessToken } from '../auth/sso';
+
+export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  let res = await fetch(input, { ...init, credentials: 'include' });
+  if (res.status === 401 && SSO_MODE && await refreshAccessToken()) {
+    const headers = { ...(init.headers as Record<string, string> | undefined), ...authHeaders() };
+    res = await fetch(input, { ...init, headers, credentials: 'include' });
+  }
+  return res;
 }
