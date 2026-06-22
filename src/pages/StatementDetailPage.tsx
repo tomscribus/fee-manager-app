@@ -54,6 +54,15 @@ function buildSteps(item: FeeItem): string[] {
       if (r.op === 'multiply')      detail = `× ${(r.value ?? 1).toLocaleString('fr-FR')} → ${eur2(r.commission)}`;
       else if (r.op === 'add')      detail = `+ ${eur2(r.value ?? r.commission)}`;
       else if (r.op === 'subtract') detail = `− ${eur2(r.value ?? Math.abs(r.commission))}`;
+      else if (r.terms && r.terms.length) {
+        // Règle productrice à formule : on montre les termes résolus
+        // (« 60 × 16 = 960 »). Générique — aucune unité métier en dur.
+        const nf = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+        const factors = r.terms.filter(t => t.role !== 'addition').map(t => nf(t.value));
+        const adds    = r.terms.filter(t => t.role === 'addition').map(t => nf(t.value));
+        const expr = factors.join(' × ') + adds.map(a => ` + ${a}`).join('');
+        detail = `${expr} = ${eur2(r.commission)}`;
+      }
       else                          detail = eur2(r.commission);
       steps.push(`${r.ruleName} : ${detail}`);
     }

@@ -16,6 +16,7 @@ export type FeeItem = {
     commission: number;
     op?: 'multiply' | 'add' | 'subtract';
     value?: number;
+    terms?: { role: 'base' | 'multiplier' | 'addition'; kind: 'fixed' | 'field' | 'range'; field?: string; value: number }[];
   }[] | null;
   quoteRef: string | null;
   quoteDate: string | null;
