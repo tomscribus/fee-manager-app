@@ -1,5 +1,5 @@
 import type { Statement } from './statements';
-import { API_ORIGIN } from './http';
+import { apiFetch, API_ORIGIN } from './http';
 
 export type RulesDetailEntry = { ruleId: number; ruleName: string; commission: number };
 
@@ -52,7 +52,7 @@ async function req<T>(path: string, token: string, method = 'GET', body?: BodyIn
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   // A string body is JSON (FormData sets its own multipart Content-Type).
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${BASE}${path}`, { method, headers, body });
+  const res = await apiFetch(`${BASE}${path}`, { method, headers, body });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     if (res.status === 422 && (err as { ocr?: OcrResult }).ocr) {

@@ -1,4 +1,4 @@
-import { authHeaders, API_ORIGIN } from './http';
+import { apiFetch, authHeaders, API_ORIGIN } from './http';
 import type { FeeItem, StatementStatus } from './statements';
 
 // Une ligne du grand livre = un fee item persisté + l'état de son relevé + le propriétaire.
@@ -23,7 +23,7 @@ export type PendingItem = {
 };
 
 async function req<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_ORIGIN}/api/commissions${path}`, { headers: authHeaders() });
+  const res = await apiFetch(`${API_ORIGIN}/api/commissions${path}`, { headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error((err as { error?: string }).error ?? res.statusText);

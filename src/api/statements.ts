@@ -41,11 +41,11 @@ export type Statement = {
   categories?: string[];
 };
 
-import { authHeaders, API_ORIGIN } from './http';
+import { apiFetch, authHeaders, API_ORIGIN } from './http';
 import type { EstimateLineItem } from './commercial';
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_ORIGIN}/api/statements${path}`, {
+  const res = await apiFetch(`${API_ORIGIN}/api/statements${path}`, {
     ...init,
     headers: { ...authHeaders(), ...(init?.headers as Record<string, string> ?? {}) },
   });
@@ -83,7 +83,7 @@ export const statementsApi = {
 
   // Récupère la facture déposée (fichier) → object URL à ouvrir dans un onglet.
   invoiceUrl: async (id: number): Promise<string> => {
-    const res = await fetch(`${API_ORIGIN}/api/statements/${id}/invoice`, { headers: authHeaders() });
+    const res = await apiFetch(`${API_ORIGIN}/api/statements/${id}/invoice`, { headers: authHeaders() });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return URL.createObjectURL(await res.blob());
   },

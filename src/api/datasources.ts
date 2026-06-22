@@ -1,4 +1,4 @@
-import { authHeaders, API_ORIGIN } from './http';
+import { apiFetch, authHeaders, API_ORIGIN } from './http';
 
 const BASE = `${API_ORIGIN}/api/data-sources`;
 
@@ -37,13 +37,13 @@ export type CreateDataSourcePayload = {
 };
 
 export async function getDataSources(): Promise<DataSource[]> {
-  const res = await fetch(BASE, { headers: authHeaders() });
+  const res = await apiFetch(BASE, { headers: authHeaders() });
   if (!res.ok) throw new Error('Failed to load data sources');
   return res.json();
 }
 
 export async function createDataSource(payload: CreateDataSourcePayload): Promise<DataSource> {
-  const res = await fetch(BASE, {
+  const res = await apiFetch(BASE, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -53,7 +53,7 @@ export async function createDataSource(payload: CreateDataSourcePayload): Promis
 }
 
 export async function updateDataSource(id: number, payload: Partial<CreateDataSourcePayload>): Promise<DataSource> {
-  const res = await fetch(`${BASE}/${id}`, {
+  const res = await apiFetch(`${BASE}/${id}`, {
     method: 'PUT',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -63,12 +63,12 @@ export async function updateDataSource(id: number, payload: Partial<CreateDataSo
 }
 
 export async function deleteDataSource(id: number): Promise<void> {
-  const res = await fetch(`${BASE}/${id}`, { method: 'DELETE', headers: authHeaders() });
+  const res = await apiFetch(`${BASE}/${id}`, { method: 'DELETE', headers: authHeaders() });
   if (!res.ok) throw new Error('Failed to delete data source');
 }
 
 export async function fetchFieldValues(dsId: number, fieldName: string): Promise<string[]> {
-  const res = await fetch(`${BASE}/${dsId}/fields/${encodeURIComponent(fieldName)}/values`, { headers: authHeaders() });
+  const res = await apiFetch(`${BASE}/${dsId}/fields/${encodeURIComponent(fieldName)}/values`, { headers: authHeaders() });
   const json = await res.json();
   if (!res.ok) throw new Error(json.error ?? 'Failed to fetch values');
   return json.values as string[];
@@ -80,7 +80,7 @@ export async function introspectDataSource(params: {
   headers: Record<string, string>;
   datasourceId?: number;
 }): Promise<DataSourceProperty[]> {
-  const res = await fetch(`${BASE}/introspect`, {
+  const res = await apiFetch(`${BASE}/introspect`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(params),
