@@ -13,6 +13,7 @@ const ADMIN_NAV: NavSection[] = [
     { to: '/audit',       label: 'Audit',       icon: '🛡️', end: true },
   ]},
   { label: 'Configuration', items: [
+    { to: '/payees',       label: 'Payés (IBAN/TVA)',   icon: '🏦', end: true },
     { to: '/rule-sets',    label: 'Groupes de règles',  icon: '📦', end: true },
     { to: '/',             label: 'Règles',             icon: '⚡', end: true },
     { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
