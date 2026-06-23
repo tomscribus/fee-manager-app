@@ -3,6 +3,7 @@ import { useParams, useNavigate, Navigate } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
 import type { Statement, StatementStatus } from '../api/statements';
+import { getMyBilling } from '../api/billing';
 
 
 const STATUS_LABELS: Record<StatementStatus, string> = {
@@ -45,6 +46,12 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
     retry:     false,
     staleTime: isCurrent ? 0 : Infinity,
   });
+
+  // Statut TVA du payé : pilote l'affichage (un non-assujetti 293 B facture en HT
+  // seul → pas de TVA/TTC). Défaut = assujetti tant que pas chargé. Stable →
+  // staleTime Infinity (la page Facturation invalide ['my-billing'] au save).
+  const { data: billing } = useQuery({ queryKey: ['my-billing'], queryFn: getMyBilling, staleTime: Infinity });
+  const vat = billing?.vat_eligible ?? true;
 
   const { data: enriched = [], isLoading: enrichLoading } = useQuery<EnrichedItem[]>({
     queryKey:  isCurrent ? ['commercial-current-enrich', token] : ['commercial-statement-enrich', statementId],
@@ -153,7 +160,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
       { text: 'Nom client', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'Désignation', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'Commission HT', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' },
-      { text: 'Commission TTC', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' },
+      ...(vat ? [{ text: 'Commission TTC', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' }] : []),
     ]];
     rows.forEach((r, i) => {
       const hint = calcDetail(r.item.rulesDetail);
@@ -163,7 +170,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
         { text: r.enriched?.contactName || '—', bold: true, color: '#111827' },
         { stack: [{ text: r.item.label }, ...(hint ? [{ text: hint, color: GREY, fontSize: 8, margin: [0, 2, 0, 0] }] : [])] },
         { text: money(r.item.amount), alignment: 'right', noWrap: true },
-        { text: money(r.item.amount * 1.2), alignment: 'right', noWrap: true },
+        ...(vat ? [{ text: money(r.item.amount * 1.2), alignment: 'right', noWrap: true }] : []),
       ]);
     });
 
@@ -205,18 +212,21 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
           margin: [0, 22, 0, 22],
         },
         {
-          table: { headerRows: 1, widths: ['auto', 'auto', 'auto', '*', 'auto', 'auto'], body },
+          table: { headerRows: 1, widths: vat ? ['auto', 'auto', 'auto', '*', 'auto', 'auto'] : ['auto', 'auto', 'auto', '*', 'auto'], body },
           layout: { hLineColor: () => '#eef0f3', vLineColor: () => '#eef0f3', hLineWidth: (i: number) => (i === 1 ? 0 : 0.8), vLineWidth: () => 0, paddingTop: () => 8, paddingBottom: () => 8, paddingLeft: () => 8, paddingRight: () => 8 },
         },
         {
-          table: { widths: ['*', 'auto'], body: [
+          table: { widths: ['*', 'auto'], body: vat ? [
             [{ text: 'Total HT', alignment: 'right', bold: true }, { text: money(totalHt), alignment: 'right', bold: true, noWrap: true }],
             [{ text: 'TVA 20 %', alignment: 'right', bold: true }, { text: money(totalHt * 0.2), alignment: 'right', noWrap: true }],
             [{ text: 'TOTAL TTC', alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827' }, { text: money(totalHt * 1.2), alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827', noWrap: true }],
+          ] : [
+            [{ text: 'TOTAL HT', alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827' }, { text: money(totalHt), alignment: 'right', bold: true, fillColor: '#fef9c3', fontSize: 12, color: '#111827', noWrap: true }],
           ] },
           layout: 'noBorders',
           margin: [0, 10, 0, 0],
         },
+        ...(vat ? [] : [{ text: 'TVA non applicable, art. 293 B du CGI.', color: GREY, fontSize: 9, alignment: 'right', margin: [0, 6, 0, 0] }]),
       ],
     };
 
@@ -312,8 +322,17 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(totalHt)}</p>
               </div>
               <div className="bg-white rounded-xl ring-1 ring-blue-100 p-5">
-                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total TTC</p>
-                <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)}</p>
+                {vat ? (
+                  <>
+                    <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total TTC</p>
+                    <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)}</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">TVA</p>
+                    <p className="text-lg font-semibold text-gray-500 mt-2 leading-tight">Non applicable<span className="block text-xs font-normal text-gray-400">franchise art. 293 B</span></p>
+                  </>
+                )}
               </div>
             </div>
 
@@ -367,7 +386,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                                 <span title={`Ajusté (montant initial ${fmt(item.computedAmount ?? item.amount)}) — ${item.adjustmentComment}`} className="ml-1 text-amber-500 cursor-help">✎</span>
                               )}
                             </div>
-                            <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                            {vat && <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>}
                           </td>
                           <td className="px-4 py-3.5 align-top text-gray-300">
                             <svg className={`w-4 h-4 transition-transform ${open ? 'rotate-90 text-gray-500' : ''}`} viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clipRule="evenodd" /></svg>
@@ -422,14 +441,18 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                                       <span className="text-gray-500">Commission HT</span>
                                       <span className="tabular-nums font-semibold text-gray-800">{fmt(item.amount)}</span>
                                     </div>
-                                    <div className="flex items-baseline justify-between gap-3">
-                                      <span className="text-gray-500">TVA 20 %</span>
-                                      <span className="tabular-nums text-gray-500">{fmt(item.amount * 0.2)}</span>
-                                    </div>
-                                    <div className="flex items-baseline justify-between gap-3">
-                                      <span className="text-gray-500">Commission TTC</span>
-                                      <span className="tabular-nums font-semibold text-blue-600">{fmt(item.amount * 1.2)}</span>
-                                    </div>
+                                    {vat && (
+                                      <>
+                                        <div className="flex items-baseline justify-between gap-3">
+                                          <span className="text-gray-500">TVA 20 %</span>
+                                          <span className="tabular-nums text-gray-500">{fmt(item.amount * 0.2)}</span>
+                                        </div>
+                                        <div className="flex items-baseline justify-between gap-3">
+                                          <span className="text-gray-500">Commission TTC</span>
+                                          <span className="tabular-nums font-semibold text-blue-600">{fmt(item.amount * 1.2)}</span>
+                                        </div>
+                                      </>
+                                    )}
                                   </div>
                                 </div>
                                 </div>
@@ -445,7 +468,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                       <td colSpan={2} className="px-5 py-3.5 text-xs font-semibold text-gray-500 uppercase tracking-wide">Total</td>
                       <td className="px-5 py-3.5 text-right">
                         <div className="tabular-nums font-bold text-gray-800">{fmt(totalHt)} <span className="text-[10px] font-normal text-gray-400">HT</span></div>
-                        <div className="tabular-nums text-xs font-semibold text-blue-600">{fmt(totalHt * 1.2)} TTC</div>
+                        {vat && <div className="tabular-nums text-xs font-semibold text-blue-600">{fmt(totalHt * 1.2)} TTC</div>}
                       </td>
                       <td className="bg-gray-50" />
                     </tr>
