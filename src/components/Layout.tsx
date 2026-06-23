@@ -1,17 +1,26 @@
 import { NavLink } from 'react-router-dom';
 import { SSO_MODE, ssoLogout } from '../auth/sso';
 
-const ADMIN_NAV = [
-  { to: '/commissions',  label: 'Commissions', icon: '💶', end: true },
-  { to: '/statements',   label: 'Relevés', icon: '📄', end: false },
-  { to: '/rule-sets',    label: 'Groupes de règles', icon: '📦', end: true },
-  { to: '/',             label: 'Règles',     icon: '⚡', end: true },
-  { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
-  { to: '/audit',        label: 'Audit',      icon: '🛡️', end: true },
+type NavItem    = { to: string; label: string; icon: string; end: boolean };
+type NavSection = { label?: string; items: NavItem[] };
+
+// Séparation volontaire : le quotidien (Suivi) vs le paramétrage sensible
+// (Configuration — modifier une règle change les montants payés).
+const ADMIN_NAV: NavSection[] = [
+  { label: 'Suivi', items: [
+    { to: '/commissions', label: 'Commissions', icon: '💶', end: true },
+    { to: '/statements',  label: 'Relevés',     icon: '📄', end: false },
+    { to: '/audit',       label: 'Audit',       icon: '🛡️', end: true },
+  ]},
+  { label: 'Configuration', items: [
+    { to: '/rule-sets',    label: 'Groupes de règles',  icon: '📦', end: true },
+    { to: '/',             label: 'Règles',             icon: '⚡', end: true },
+    { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
+  ]},
 ];
 
-const COMMERCIAL_NAV = [
-  { to: '/statements', label: 'Relevés', icon: '📄', end: false },
+const COMMERCIAL_NAV: NavSection[] = [
+  { items: [{ to: '/statements', label: 'Relevés', icon: '📄', end: false }] },
 ];
 
 interface Props {
@@ -33,23 +42,34 @@ export function Layout({ children, role, name }: Props) {
           </span>
         </div>
 
-        <nav className="flex-1 px-3 py-4 space-y-1">
-          {nav.map(({ to, label, icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
-                  isActive
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-800'
-                }`
-              }
-            >
-              <span className="text-base leading-none">{icon}</span>
-              {label}
-            </NavLink>
+        <nav className="flex-1 px-3 py-4 overflow-y-auto">
+          {nav.map((section, i) => (
+            <div key={section.label ?? i} className={i > 0 ? 'mt-6' : ''}>
+              {section.label && (
+                <p className="px-3 pb-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
+                  {section.label}
+                </p>
+              )}
+              <div className="space-y-1">
+                {section.items.map(({ to, label, icon, end }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={end}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'text-gray-600 hover:bg-gray-100 hover:text-gray-800'
+                      }`
+                    }
+                  >
+                    <span className="text-base leading-none">{icon}</span>
+                    {label}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
           ))}
         </nav>
 
