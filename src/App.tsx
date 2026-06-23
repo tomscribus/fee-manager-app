@@ -9,7 +9,7 @@ import { StatementDetailPage } from './pages/StatementDetailPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { RuleSetsPage } from './pages/RuleSetsPage';
 import { AuditPage } from './pages/AuditPage';
-import { PayeesPage } from './pages/PayeesPage';
+import { MyBillingPage } from './pages/MyBillingPage';
 import { MonEspacePage } from './pages/MonEspacePage';
 import { MonEspaceStatementPage } from './pages/MonEspaceStatementPage';
 import { useAuth } from './hooks/useAuth';
@@ -42,6 +42,9 @@ export default function App() {
               : <MonEspaceStatementPage token={token} />}
           />
 
+          {/* Self-service : chaque payé édite SES infos de facturation */}
+          <Route path="/facturation" element={<MyBillingPage />} />
+
           {/* Admin-only routes */}
           {identity.role === 'admin' && (
             <>
@@ -50,7 +53,6 @@ export default function App() {
               <Route path="/rule-sets"      element={<RuleSetsPage />} />
               <Route path="/commissions"    element={<CommissionsPage />} />
               <Route path="/data-sources"   element={<DataSourcesPage />} />
-              <Route path="/payees"         element={<PayeesPage />} />
               <Route path="/audit"          element={<AuditPage />} />
             </>
           )}

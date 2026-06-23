@@ -1,0 +1,77 @@
+import { useEffect, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getMyBilling, updateMyBilling } from '../api/billing';
+
+export function MyBillingPage() {
+  const qc = useQueryClient();
+  const { data, isLoading, error } = useQuery({ queryKey: ['my-billing'], queryFn: getMyBilling });
+
+  const [vat,     setVat]     = useState(true);
+  const [iban,    setIban]    = useState('');
+  const [saved,   setSaved]   = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+
+  useEffect(() => { if (data) setVat(data.vat_eligible); }, [data]);
+
+  const mutation = useMutation({
+    mutationFn: () => updateMyBilling({ vat_eligible: vat, iban: iban.trim() === '' ? undefined : iban.trim() }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['my-billing'] });
+      setIban(''); setFormErr(null); setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    },
+    onError: (e: Error) => { setFormErr(e.message); setSaved(false); },
+  });
+
+  if (isLoading) return <div className="p-8 text-gray-500">Chargement…</div>;
+  if (error)     return <div className="p-8 text-red-600">Erreur : {(error as Error).message}</div>;
+
+  return (
+    <div className="p-8 max-w-xl">
+      <header className="mb-6">
+        <h1 className="text-xl font-bold text-gray-800">Mes infos de facturation</h1>
+        <p className="text-sm text-gray-500 mt-1">
+          IBAN et statut TVA utilisés pour le paiement de vos commissions.
+        </p>
+      </header>
+
+      <div className="bg-white border border-gray-200 rounded-xl p-6 space-y-6">
+        <div>
+          <span className="block text-sm font-medium text-gray-700 mb-2">TVA</span>
+          <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={vat} onChange={e => setVat(e.target.checked)} />
+            Je suis assujetti à la TVA
+          </label>
+          <p className="text-xs text-gray-400 mt-1.5">
+            Décochez si vous êtes en franchise (TVA non applicable, art. 293 B) → vous facturez en HT.
+          </p>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">IBAN</label>
+          <input
+            value={iban}
+            onChange={e => setIban(e.target.value)}
+            placeholder={data?.has_iban ? `•••• ${data.iban_last4} (laisser vide pour ne pas changer)` : 'FR76 …'}
+            className="w-full px-3 py-2 text-sm font-mono border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
+          />
+          {data?.has_iban && (
+            <p className="text-xs text-gray-400 mt-1.5">IBAN enregistré, se terminant par {data.iban_last4}.</p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 pt-1">
+          <button
+            onClick={() => mutation.mutate()}
+            disabled={mutation.isPending}
+            className="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+          >
+            Enregistrer
+          </button>
+          {saved   && <span className="text-sm text-emerald-600">✓ Enregistré</span>}
+          {formErr && <span className="text-sm text-red-600">{formErr}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
