@@ -24,7 +24,8 @@ export function devTokenFor(crmuserId: number, name?: string): string {
 
 export const DEV_IDENTITIES: DevIdentity[] = [
   {
+    // canPay → l'admin de dev a aussi le rôle DAF (accès Paiements) en local/démo.
     label: 'Admin',
-    token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin' }),
+    token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin', canPay: true }),
   },
 ];
