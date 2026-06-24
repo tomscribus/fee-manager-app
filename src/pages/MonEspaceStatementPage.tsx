@@ -137,6 +137,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   // Vrai PDF téléchargeable (pdfmake, chargé à la demande).
   async function printAppelFacture() {
     if (!statement) return;
+    try {
     const periode = new Date(statement.createdAt).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
     const perimetre = [...new Set(rows.flatMap(r => r.item.categories ?? []))].join(', ');
     const num = String(statement.id).padStart(4, '0');
@@ -230,19 +231,28 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
       ],
     };
 
-    try {
       const [pdfMakeMod, vfs] = await Promise.all([
         import('pdfmake/build/pdfmake'),
         import('pdfmake/build/vfs_fonts'),
       ]);
       const pm = ((pdfMakeMod as { default?: unknown }).default ?? pdfMakeMod) as unknown as {
-        vfs: unknown;
+        vfs: Record<string, string>;
+        addVirtualFileSystem?: (v: unknown) => void;
         createPdf: (d: unknown) => { download: (n: string) => void };
       };
-      pm.vfs = (vfs as { default?: unknown }).default ?? vfs;
+      // pdfmake 0.3 + Vite : la forme du module vfs_fonts varie (dev vs build).
+      // On retrouve l'objet qui contient RÉELLEMENT les polices (clé Roboto-Medium),
+      // puis on l'enregistre via addVirtualFileSystem (API 0.3) + .vfs (compat build).
+      const m = vfs as Record<string, unknown>;
+      const md = m.default as Record<string, unknown> | undefined;
+      const fonts = ([m, md, md?.vfs, m.vfs, (m.pdfMake as Record<string, unknown>)?.vfs]
+        .find(c => c && typeof c === 'object' && 'Roboto-Medium.ttf' in (c as object)) ?? md ?? m) as Record<string, string>;
+      pm.addVirtualFileSystem?.(fonts);
+      pm.vfs = fonts;
       pm.createPdf(docDefinition).download(`note-commission-${num}.pdf`);
-    } catch {
-      alert('Impossible de générer le PDF.');
+    } catch (e) {
+      console.error('[appel à facture] échec génération PDF :', e);
+      alert('Impossible de générer le PDF : ' + ((e as Error)?.message ?? String(e)));
     }
   }
 
