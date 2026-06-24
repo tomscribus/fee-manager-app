@@ -24,6 +24,7 @@ export type FeeItem = {
   contactId: number | null;
   contactName: string | null;
   categories: string[] | null;
+  reviewed: boolean;                 // coche « lu/vérifié » (aide à la revue admin)
   createdAt: string;
 };
 
@@ -121,6 +122,14 @@ export const statementsApi = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, comment }),
+    }),
+
+  // Coche « lu/vérifié » sur une ligne (aide à la revue admin).
+  setItemReviewed: (statementId: number, itemId: number, reviewed: boolean): Promise<FeeItem> =>
+    req(`/${statementId}/fee-items/${itemId}/reviewed`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reviewed }),
     }),
 
   delete: (id: number): Promise<void> =>

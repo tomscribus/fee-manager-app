@@ -330,6 +330,26 @@ export function StatementDetailPage() {
     },
   });
 
+  // Coche « lu/vérifié » par ligne (aide à la revue). Mise à jour optimiste pour
+  // une coche instantanée, sans attendre le réseau.
+  const reviewMutation = useMutation({
+    mutationFn: ({ itemId, reviewed }: { itemId: number; reviewed: boolean }) =>
+      statementsApi.setItemReviewed(statementId, itemId, reviewed),
+    onMutate: async ({ itemId, reviewed }) => {
+      await queryClient.cancelQueries({ queryKey: ['statement', statementId] });
+      const prev = queryClient.getQueryData<Statement>(['statement', statementId]);
+      if (prev) {
+        queryClient.setQueryData<Statement>(['statement', statementId], {
+          ...prev,
+          items: prev.items.map(it => (it.id === itemId ? { ...it, reviewed } : it)),
+        });
+      }
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => { if (ctx?.prev) queryClient.setQueryData(['statement', statementId], ctx.prev); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['statement', statementId] }),
+  });
+
   // L'admin peut éditer/supprimer les lignes tant que le relevé est À VALIDER,
   // ou quand le commercial l'a refusé (contesté) — pour corriger avant revalidation.
   const canEdit = statement?.status === 'generated' || statement?.status === 'contested';
@@ -449,6 +469,11 @@ export function StatementDetailPage() {
                               >
                                 <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
                                   <span className="inline-flex items-start gap-2">
+                                    <button
+                                      onClick={(e) => { e.stopPropagation(); reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed }); }}
+                                      title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                      className={`mt-0.5 shrink-0 w-5 h-5 flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
+                                    >✓</button>
                                     <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
                                     <span>
                                       <span className="block">{item.label}</span>
@@ -502,7 +527,12 @@ export function StatementDetailPage() {
                             >
                               <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
                                 <span className="inline-flex items-start gap-2">
-                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <button
+                                      onClick={(e) => { e.stopPropagation(); reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed }); }}
+                                      title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                      className={`mt-0.5 shrink-0 w-5 h-5 flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
+                                    >✓</button>
+                                    <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
                                   <span>
                                     <span className="block">{item.label}</span>
                                     {(item.contactName || item.installDate) && (
@@ -549,7 +579,12 @@ export function StatementDetailPage() {
                             >
                               <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
                                 <span className="inline-flex items-start gap-2">
-                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <button
+                                      onClick={(e) => { e.stopPropagation(); reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed }); }}
+                                      title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                      className={`mt-0.5 shrink-0 w-5 h-5 flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
+                                    >✓</button>
+                                    <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
                                   <span>
                                     <span className="block">{item.label}</span>
                                     {(item.contactName || item.installDate) && (
