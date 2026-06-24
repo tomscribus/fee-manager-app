@@ -6,10 +6,13 @@ type NavSection = { label?: string; items: NavItem[] };
 
 // Séparation volontaire : le quotidien (Suivi) vs le paramétrage sensible
 // (Configuration — modifier une règle change les montants payés).
-const ADMIN_NAV: NavSection[] = [
+// « Paiements » n'apparaît que pour le DAF (canPay) — SoD : seul lui déclenche
+// les virements.
+const adminNav = (canPay: boolean): NavSection[] => [
   { label: 'Suivi', items: [
     { to: '/commissions', label: 'Commissions', icon: '💶', end: true },
     { to: '/statements',  label: 'Relevés',     icon: '📄', end: false },
+    ...(canPay ? [{ to: '/paiements', label: 'Paiements', icon: '💸', end: true }] : []),
     { to: '/audit',       label: 'Audit',       icon: '🛡️', end: true },
   ]},
   { label: 'Configuration', items: [
@@ -30,11 +33,12 @@ interface Props {
   children: React.ReactNode;
   role:     string;
   name?:    string;
+  canPay?:  boolean;
 }
 
-export function Layout({ children, role, name }: Props) {
+export function Layout({ children, role, name, canPay = false }: Props) {
   const isAdmin = role === 'admin';
-  const nav     = isAdmin ? ADMIN_NAV : COMMERCIAL_NAV;
+  const nav     = isAdmin ? adminNav(canPay) : COMMERCIAL_NAV;
 
   return (
     <div className="flex min-h-screen bg-gray-50">

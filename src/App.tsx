@@ -10,6 +10,7 @@ import { DataSourcesPage } from './pages/DataSourcesPage';
 import { RuleSetsPage } from './pages/RuleSetsPage';
 import { AuditPage } from './pages/AuditPage';
 import { MyBillingPage } from './pages/MyBillingPage';
+import { PaymentsPage } from './pages/PaymentsPage';
 import { MonEspacePage } from './pages/MonEspacePage';
 import { MonEspaceStatementPage } from './pages/MonEspaceStatementPage';
 import { useAuth } from './hooks/useAuth';
@@ -26,7 +27,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <DevBanner currentToken={token} onSwitch={login} />
-      <Layout role={identity.role} name={identity.name}>
+      <Layout role={identity.role} name={identity.name} canPay={identity.canPay}>
         <Routes>
           {/* Shared routes — different component based on role */}
           <Route
@@ -54,6 +55,8 @@ export default function App() {
               <Route path="/commissions"    element={<CommissionsPage />} />
               <Route path="/data-sources"   element={<DataSourcesPage />} />
               <Route path="/audit"          element={<AuditPage />} />
+              {/* Paiements : réservé au DAF (canPay) */}
+              {identity.canPay && <Route path="/paiements" element={<PaymentsPage />} />}
             </>
           )}
 
