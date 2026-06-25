@@ -6,15 +6,28 @@ export function MyBillingPage() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ['my-billing'], queryFn: getMyBilling });
 
-  const [vat,     setVat]     = useState(true);
-  const [iban,    setIban]    = useState('');
-  const [saved,   setSaved]   = useState(false);
-  const [formErr, setFormErr] = useState<string | null>(null);
+  const [vat,         setVat]         = useState(true);
+  const [iban,        setIban]        = useState('');
+  const [bic,         setBic]         = useState('');
+  const [billingName, setBillingName] = useState('');
+  const [saved,       setSaved]       = useState(false);
+  const [formErr,     setFormErr]     = useState<string | null>(null);
 
-  useEffect(() => { if (data) setVat(data.vat_eligible); }, [data]);
+  useEffect(() => {
+    if (data) {
+      setVat(data.vat_eligible);
+      setBic(data.bic ?? '');
+      setBillingName(data.billing_name ?? '');
+    }
+  }, [data]);
 
   const mutation = useMutation({
-    mutationFn: () => updateMyBilling({ vat_eligible: vat, iban: iban.trim() === '' ? undefined : iban.trim() }),
+    mutationFn: () => updateMyBilling({
+      vat_eligible: vat,
+      iban:         iban.trim() === '' ? undefined : iban.trim(),  // vide = inchangé (masqué)
+      bic:          bic.trim(),
+      billing_name: billingName.trim(),
+    }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['my-billing'] });
       setIban(''); setFormErr(null); setSaved(true);
@@ -31,11 +44,12 @@ export function MyBillingPage() {
       <header className="mb-6">
         <h1 className="text-xl font-bold text-gray-800">Mes infos de facturation</h1>
         <p className="text-sm text-gray-500 mt-1">
-          IBAN et statut TVA utilisés pour le paiement de vos commissions.
+          Coordonnées utilisées pour le paiement de vos commissions et l'appel à facture.
         </p>
       </header>
 
       <div className="bg-white border border-gray-200 rounded-xl p-6 space-y-6">
+        {/* TVA */}
         <div>
           <span className="block text-sm font-medium text-gray-700 mb-2">TVA</span>
           <label className="inline-flex items-center gap-2 text-sm text-gray-700">
@@ -47,6 +61,7 @@ export function MyBillingPage() {
           </p>
         </div>
 
+        {/* IBAN */}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1.5">IBAN</label>
           <input
@@ -55,9 +70,37 @@ export function MyBillingPage() {
             placeholder={data?.has_iban ? `•••• ${data.iban_last4} (laisser vide pour ne pas changer)` : 'FR76 …'}
             className="w-full px-3 py-2 text-sm font-mono border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
           />
-          {data?.has_iban && (
-            <p className="text-xs text-gray-400 mt-1.5">IBAN enregistré, se terminant par {data.iban_last4}.</p>
-          )}
+          <p className="text-xs text-gray-400 mt-1.5">
+            L'IBAN est automatiquement formaté en majuscules.{data?.has_iban ? ` IBAN enregistré, se terminant par ${data.iban_last4}.` : ''}
+          </p>
+        </div>
+
+        {/* BIC */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">
+            BIC / SWIFT <span className="text-gray-400 font-normal">(optionnel, requis pour les virements SEPA)</span>
+          </label>
+          <input
+            value={bic}
+            onChange={e => setBic(e.target.value)}
+            placeholder="Ex : SOGEFRPP"
+            className="w-full px-3 py-2 text-sm font-mono border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
+          />
+          <p className="text-xs text-gray-400 mt-1.5">Disponible sur votre relevé de compte ou sur le site de votre banque.</p>
+        </div>
+
+        {/* Raison sociale */}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1.5">
+            Nom de l'entité qui facture <span className="text-gray-400 font-normal">(raison sociale émettant la facture)</span>
+          </label>
+          <input
+            value={billingName}
+            onChange={e => setBillingName(e.target.value)}
+            placeholder="Ex : Ma Société SARL / Mon nom (auto-entrepreneur)"
+            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
+          />
+          <p className="text-xs text-gray-400 mt-1.5">Apparaît comme émetteur sur votre appel à facture.</p>
         </div>
 
         <div className="flex items-center gap-3 pt-1">

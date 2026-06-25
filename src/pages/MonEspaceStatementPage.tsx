@@ -185,7 +185,10 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {
               width: '*',
               stack: [
-                { text: statement.commercialName, fontSize: 16, bold: true, color: '#111827' },
+                // Émetteur = raison sociale renseignée par le payé (sinon son nom CRM).
+                { text: billing?.billing_name || statement.commercialName, fontSize: 16, bold: true, color: '#111827' },
+                ...(billing?.billing_name && billing.billing_name !== statement.commercialName
+                  ? [{ text: statement.commercialName, color: '#6b7280', fontSize: 10, margin: [0, 2, 0, 0] }] : []),
                 ...(perimetre ? [{ text: [{ text: 'Périmètre : ', color: '#6b7280' }, { text: perimetre, bold: true }], margin: [0, 6, 0, 0] }] : []),
               ],
             },
