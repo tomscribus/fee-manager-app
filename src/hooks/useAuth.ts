@@ -39,12 +39,16 @@ function claimsToIdentity(claims: Record<string, unknown>): Identity | null {
 export function useAuth() {
   const [token, setToken] = useState<string>(() => {
     const stored = localStorage.getItem(TOKEN_KEY);
-    if (stored) return stored;
     if (DEV_AUTH_ENABLED && DEV_IDENTITIES.length > 0) {
+      // Mode dev/démo : on n'utilise QUE des tokens dev (suffixe .dev). Un token SSO
+      // périmé en localStorage ne décode pas en identité (→ page blanche) : on l'ignore
+      // et on repart sur l'identité dev par défaut.
+      if (stored && stored.endsWith('.dev')) return stored;
       const devToken = DEV_IDENTITIES[0].token;
       localStorage.setItem(TOKEN_KEY, devToken);
       return devToken;
     }
+    if (stored) return stored;
     return '';
   });
 
