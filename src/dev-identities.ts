@@ -26,6 +26,16 @@ export const DEV_IDENTITIES: DevIdentity[] = [
   {
     // canPay → l'admin de dev a aussi le rôle DAF (accès Paiements) en local/démo.
     label: 'Admin',
-    token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin', canPay: true }),
+    token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin', canPay: true, scope: 'all' }),
+  },
+  {
+    // Manager affilié : ne voit/génère/valide que les relevés affiliés.
+    label: 'Manager affilié',
+    token: makeDevJwt({ id: 1, name: 'Manager Affilié', role: 'admin', scope: 'affiliate' }),
+  },
+  {
+    // Manager interne : ne voit/génère/valide que les relevés internes.
+    label: 'Manager interne',
+    token: makeDevJwt({ id: 1, name: 'Manager Interne', role: 'admin', scope: 'internal' }),
   },
 ];

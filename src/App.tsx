@@ -33,7 +33,7 @@ export default function App() {
           <Route
             path="/statements"
             element={identity.role === 'admin'
-              ? <StatementsListPage />
+              ? <StatementsListPage scope={identity.scope} />
               : <MonEspacePage token={token} />}
           />
           <Route

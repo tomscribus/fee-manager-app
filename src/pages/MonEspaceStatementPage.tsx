@@ -51,7 +51,10 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   // seul → pas de TVA/TTC). Défaut = assujetti tant que pas chargé. Stable →
   // staleTime Infinity (la page Facturation invalide ['my-billing'] au save).
   const { data: billing } = useQuery({ queryKey: ['my-billing'], queryFn: getMyBilling, staleTime: Infinity });
-  const vat = billing?.vat_eligible ?? true;
+  // Statut effectif : on PRIORISE le vatEligible du relevé (calculé par le backend :
+  // figé au dépôt facture sinon live billing) → cohérent avec la vue admin et fiable
+  // même si la requête billing n'a pas (encore) abouti. Repli sur le live, défaut assujetti.
+  const vat = statement?.vatEligible ?? billing?.vat_eligible ?? true;
 
   const { data: enriched = [], isLoading: enrichLoading } = useQuery<EnrichedItem[]>({
     queryKey:  isCurrent ? ['commercial-current-enrich', token] : ['commercial-statement-enrich', statementId],
@@ -195,7 +198,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {
               width: 'auto',
               stack: [
-                { text: 'NOTE DE COMMISSION', fontSize: 17, bold: true, color: BLUE, alignment: 'right' },
+                { text: 'APPEL À FACTURE', fontSize: 17, bold: true, color: BLUE, alignment: 'right' },
                 { text: `N° ${num}`, bold: true, alignment: 'right', margin: [0, 6, 0, 0], color: '#111827' },
                 { text: `Date : ${fmtDate(statement.createdAt)}`, color: '#6b7280', alignment: 'right' },
                 { text: `Période : ${periode}`, color: '#6b7280', alignment: 'right' },
@@ -234,16 +237,9 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
       ],
     };
 
-      const [pdfMakeMod, vfs] = await Promise.all([
-        import('pdfmake/build/pdfmake'),
-        import('pdfmake/build/vfs_fonts'),
-      ]);
-      const pm = ((pdfMakeMod as { default?: unknown }).default ?? pdfMakeMod) as unknown as {
-        vfs: unknown;
-        createPdf: (d: unknown) => { download: (n: string) => void };
-      };
-      pm.vfs = (vfs as { default?: unknown }).default ?? vfs;
-      pm.createPdf(docDefinition).download(`note-commission-${num}.pdf`);
+      // Import statique (interop stable) + polices déjà branchées dans ce module.
+      const pdfMake = (await import('../lib/pdfMake')).default;
+      pdfMake.createPdf(docDefinition).download(`appel-a-facture-${num}.pdf`);
     } catch (e) {
       console.error('[appel à facture] échec génération PDF :', e);
       alert('Impossible de générer le PDF : ' + ((e as Error)?.message ?? String(e)));

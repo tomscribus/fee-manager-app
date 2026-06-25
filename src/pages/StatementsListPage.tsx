@@ -1,6 +1,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
+import type { Scope } from '../hooks/useAuth';
 import {
   useReactTable,
   getCoreRowModel,
@@ -33,7 +34,7 @@ function fmt(n: number) {
 
 // Admin: génère le relevé d'une personne (ou de toutes). role/feed déduits de
 // id_affiliate (>0 = affilié → feed id_affiliate ; sinon commercial → feed crmuser_id).
-function GenerateMenu() {
+function GenerateMenu({ scope }: { scope: Scope }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -52,11 +53,15 @@ function GenerateMenu() {
     document.addEventListener('keydown', onEsc);
     return () => { document.removeEventListener('mousedown', onClick); document.removeEventListener('keydown', onEsc); };
   }, [open, busy]);
-  const { data: people = [] } = useQuery({
+  const { data: peopleRaw = [] } = useQuery({
     queryKey: ['commerciaux'],
     queryFn: async () => (await getCommerciaux()).data,
     enabled: open,
   });
+  // Périmètre du manager : on n'affiche/génère que sa population (affilié/interne).
+  const people = scope === 'all'
+    ? peopleRaw
+    : peopleRaw.filter(u => scope === 'affiliate' ? u.id_affiliate > 0 : u.id_affiliate === 0);
 
   // Feed unifié : on génère par crmuser_id, le CRM résout la population. Un membre
   // d'agence renvoie un feed vide → pas de relevé (couvert par l'agence). Donc on
@@ -65,7 +70,7 @@ function GenerateMenu() {
 
   async function generateOne(u: CrmUser) {
     setBusy(String(u.id));
-    try { await statementsApi.generate(u.id, u.user_name); refresh(); }
+    try { await statementsApi.generate(u.id, u.user_name, u.id_affiliate); refresh(); }
     finally { setBusy(null); }
   }
 
@@ -81,7 +86,7 @@ function GenerateMenu() {
       if (ids.size) targets = people.filter(u => ids.has(u.id));
     } catch { /* repli : on tente tout le monde */ }
 
-    const payload = targets.map(u => ({ crmuser_id: u.id, name: u.user_name }));
+    const payload = targets.map(u => ({ crmuser_id: u.id, name: u.user_name, id_affiliate: u.id_affiliate }));
     const CHUNK = 30;
     const total = payload.length;
     const tally = { created: 0, skipped: 0, failed: 0 };
@@ -273,7 +278,7 @@ const columns = [
 
 const PAGE_SIZE = 15;
 
-export function StatementsListPage() {
+export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
   const navigate = useNavigate();
 
   const [search,           setSearch]           = useState('');
@@ -385,7 +390,7 @@ export function StatementsListPage() {
           )}
 
           <div className="flex-1" />
-          <GenerateMenu />
+          <GenerateMenu scope={scope} />
         </div>
 
         {/* Summary */}

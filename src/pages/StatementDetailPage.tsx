@@ -45,7 +45,7 @@ function eur2(n: number) {
 
 // Reconstitue les étapes du calcul d'une ligne (règles → HT → TVA → TTC),
 // comme le « Détail des calculs » du simulateur.
-function buildSteps(item: FeeItem): string[] {
+function buildSteps(item: FeeItem, vat: boolean): string[] {
   const steps: string[] = [];
   const rules = item.rulesDetail ?? [];
   if (rules.length > 0) {
@@ -70,15 +70,20 @@ function buildSteps(item: FeeItem): string[] {
   } else {
     steps.push(`Commission libre saisie : ${eur2(item.amount)} HT`);
   }
-  steps.push(`TVA 20% : ${eur2(item.amount * 0.2)}`);
-  steps.push(`Commission TTC : ${eur2(item.amount * 1.2)}`);
+  if (vat) {
+    steps.push(`TVA 20% : ${eur2(item.amount * 0.2)}`);
+    steps.push(`Commission TTC : ${eur2(item.amount * 1.2)}`);
+  } else {
+    steps.push(`Non assujetti TVA (293 B) → payé en HT : ${eur2(item.amount)}`);
+  }
   return steps;
 }
 
 // Panneau déroulant : à gauche les lignes du devis (postes produits, pour
 // vérifier la commission), à droite le détail du calcul en étapes numérotées.
-function CalcDetail({ item, estimateItems, canEdit, isEditing, isPending, onStartEdit, onSave, onCancel }: {
+function CalcDetail({ item, vat, estimateItems, canEdit, isEditing, isPending, onStartEdit, onSave, onCancel }: {
   item: FeeItem;
+  vat: boolean;
   estimateItems?: EstimateLineItem[];
   canEdit: boolean;
   isEditing: boolean;
@@ -87,7 +92,7 @@ function CalcDetail({ item, estimateItems, canEdit, isEditing, isPending, onStar
   onSave: (amount: number, comment: string) => void;
   onCancel: () => void;
 }) {
-  const steps = buildSteps(item);
+  const steps = buildSteps(item, vat);
   const hasLines = !!estimateItems && estimateItems.length > 0;
   return (
     <div className="px-5 py-4 bg-blue-50/40 border-t border-blue-100/60">
@@ -370,6 +375,9 @@ export function StatementDetailPage() {
   }
 
   const totalHt = allItems.reduce((s, i) => s + i.amount, 0);
+  // Statut TVA effectif du payé (figé au dépôt facture, sinon live) → TTC vs HT.
+  const vat     = statement?.vatEligible ?? true;
+  const totalTtc = vat ? totalHt * 1.2 : totalHt;
 
   return (
     <div className="p-8">
@@ -397,6 +405,14 @@ export function StatementDetailPage() {
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
+                {/* Statut TVA du payé : figé après dépôt facture, sinon live. */}
+                <span
+                  title={statement.vatEligible === undefined
+                    ? '' : (statement.invoicePath ? 'Figé au dépôt de la facture' : 'Statut live (modifiable tant que la facture n\'est pas déposée)')}
+                  className={`text-xs font-medium px-3 py-1 rounded-full ${vat ? 'text-emerald-600 bg-emerald-50' : 'text-amber-700 bg-amber-50'}`}
+                >
+                  {vat ? 'Assujetti TVA' : 'Non assujetti (293 B)'}{statement.invoicePath ? ' · figé' : ''}
+                </span>
                 <span className={`text-sm font-medium px-3 py-1 rounded-full ${STATUS_COLORS[statement.status]}`}>
                   {STATUS_LABELS[statement.status]}
                 </span>
@@ -423,8 +439,9 @@ export function StatementDetailPage() {
                 <p className="text-3xl font-bold text-gray-900 tabular-nums">{fmt(totalHt)}</p>
               </div>
               <div className="bg-white rounded-xl ring-1 ring-blue-100 p-5">
-                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">Total TTC</p>
-                <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)}</p>
+                <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">{vat ? 'Total TTC' : 'À payer (HT)'}</p>
+                <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalTtc)}</p>
+                <p className="text-[11px] text-gray-400 mt-1">{vat ? 'Assujetti TVA (20 %)' : 'Non assujetti — 293 B'}</p>
               </div>
             </div>
 
@@ -492,7 +509,7 @@ export function StatementDetailPage() {
                                       <span title={`Ajusté (origine ${fmt(item.computedAmount ?? item.amount)}) — ${item.adjustmentComment}`} className="ml-1 text-amber-500 cursor-help">✎</span>
                                     )}
                                   </div>
-                                  <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                                  {vat && <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>}
                                 </td>
                                 {canEdit && (
                                   <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
@@ -502,7 +519,7 @@ export function StatementDetailPage() {
                               </tr>,
                               expanded.has(item.id) && (
                                 <tr key={`d${item.id}`}>
-                                  <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                  <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                                 </tr>
                               ),
                             ])
@@ -545,7 +562,7 @@ export function StatementDetailPage() {
                               </td>
                               <td className="px-5 py-3.5 text-right">
                                 <div className="tabular-nums font-semibold text-gray-800">{fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span></div>
-                                <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                                {vat && <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>}
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
@@ -555,7 +572,7 @@ export function StatementDetailPage() {
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
@@ -599,7 +616,7 @@ export function StatementDetailPage() {
                                 <div className={`tabular-nums font-semibold ${item.amount < 0 ? 'text-red-600' : 'text-gray-700'}`}>
                                   {fmt(item.amount)}<span className="ml-0.5 text-[10px] font-normal text-gray-300">HT</span>
                                 </div>
-                                <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>
+                                {vat && <div className="tabular-nums text-xs text-gray-400">{fmt(item.amount * 1.2)} TTC</div>}
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
@@ -609,7 +626,7 @@ export function StatementDetailPage() {
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
@@ -623,7 +640,7 @@ export function StatementDetailPage() {
                     <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Total</span>
                     <span className="flex items-baseline gap-5">
                       <span className="text-sm tabular-nums text-gray-500">{fmt(totalHt)} <span className="text-[10px] text-gray-400">HT</span></span>
-                      <span className="text-sm font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)} <span className="text-[10px] font-normal text-gray-400">TTC</span></span>
+                      {vat && <span className="text-sm font-bold text-blue-600 tabular-nums">{fmt(totalHt * 1.2)} <span className="text-[10px] font-normal text-gray-400">TTC</span></span>}
                     </span>
                   </div>
                 </>

@@ -35,6 +35,9 @@ export type Statement = {
   status: StatementStatus;
   disputeComment: string | null;
   invoicePath: string | null;
+  // Statut TVA EFFECTIF du payé (figé au dépôt facture, sinon live billing). Pilote
+  // l'affichage TTC vs HT (un non-assujetti 293B est payé en HT). Défaut = assujetti.
+  vatEligible?: boolean;
   total: number;
   createdAt: string;
   items: FeeItem[];
@@ -71,7 +74,7 @@ export const statementsApi = {
     req<{ data: number[] }>('/candidates').then(r => r.data),
 
   // Génération par lot CÔTÉ SERVEUR (le worker borne le débit CRM) → fiable & rapide.
-  generateAllBatch: (people: { crmuser_id: number; name: string }[]): Promise<{ created: number; skipped: number; failed: number }> =>
+  generateAllBatch: (people: { crmuser_id: number; name: string; id_affiliate?: number }[]): Promise<{ created: number; skipped: number; failed: number }> =>
     req('/generate-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -95,11 +98,11 @@ export const statementsApi = {
 
   // Admin génère (ou régénère) le relevé d'une personne. Feed unifié : le CRM
   // résout la population (interne / propriétaire d'agence / membre) via le crmuser_id.
-  generate: (crmuserId: number, name: string): Promise<Statement | null> =>
+  generate: (crmuserId: number, name: string, idAffiliate = 0): Promise<Statement | null> =>
     req('/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ crmuser_id: crmuserId, name }),
+      body: JSON.stringify({ crmuser_id: crmuserId, name, id_affiliate: idAffiliate }),
     }),
 
   updateStatus: (id: number, status: StatementStatus): Promise<Statement> =>

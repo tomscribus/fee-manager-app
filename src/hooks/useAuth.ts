@@ -3,7 +3,8 @@ import { DEV_IDENTITIES, DEV_AUTH_ENABLED } from '../dev-identities';
 import { SSO_MODE } from '../auth/sso';
 import { apiFetch, authHeaders, API_ORIGIN } from '../api/http';
 
-export type Identity = { id: number; name: string; role: string; canPay: boolean };
+export type Scope = 'all' | 'affiliate' | 'internal';
+export type Identity = { id: number; name: string; role: string; canPay: boolean; scope: Scope };
 
 const TOKEN_KEY = 'commercial_token';
 
@@ -22,11 +23,16 @@ function claimsToIdentity(claims: Record<string, unknown>): Identity | null {
   const id = Number(claims['crmuser_id'] ?? claims['id'] ?? 0);
   if (!id) return null;
   const roles = Array.isArray(claims['roles']) ? (claims['roles'] as unknown[]).map(String) : [];
+  const scopeRaw = claims['scope'];
+  const scope: Scope = scopeRaw === 'affiliate' || scopeRaw === 'internal' ? scopeRaw
+    : roles.includes('manager-affilie') ? 'affiliate'
+    : roles.includes('manager-interne') ? 'internal' : 'all';
   return {
     id,
     name: String(claims['name'] ?? claims['user_name'] ?? `User ${id}`),
     role: String(claims['role'] ?? 'commercial'),
     canPay: claims['canPay'] === true || roles.includes('DAF'),
+    scope,
   };
 }
 
@@ -57,7 +63,7 @@ export function useAuth() {
     let alive = true;
     apiFetch(`${API_ORIGIN}/api/me`, { headers: authHeaders() })
       .then(r => (r.ok ? r.json() : null))
-      .then((d: Identity | null) => { if (alive) setIdentity(d && d.id ? { id: d.id, name: d.name, role: d.role, canPay: !!d.canPay } : null); })
+      .then((d: Identity | null) => { if (alive) setIdentity(d && d.id ? { id: d.id, name: d.name, role: d.role, canPay: !!d.canPay, scope: d.scope ?? 'all' } : null); })
       .catch(() => { if (alive) setIdentity(null); });
     return () => { alive = false; };
   }, [token]);
