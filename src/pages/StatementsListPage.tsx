@@ -38,7 +38,7 @@ function GenerateMenu({ scope }: { scope: Scope }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [result, setResult] = useState<{ created: number; skipped: number; failed: number; reasons?: string } | null>(null);
+  const [result, setResult] = useState<{ created: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; created: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -90,22 +90,26 @@ function GenerateMenu({ scope }: { scope: Scope }) {
     const CHUNK = 30;
     const total = payload.length;
     const tally = { created: 0, skipped: 0, failed: 0 };
-    let failReason = '';
+    const failures: { crmuserId: number; name: string; error: string }[] = [];
     setProgress({ done: 0, total, created: 0 });
     for (let i = 0; i < payload.length; i += CHUNK) {
+      const chunk = payload.slice(i, i + CHUNK);
       try {
-        const r = await statementsApi.generateAllBatch(payload.slice(i, i + CHUNK));
+        const r = await statementsApi.generateAllBatch(chunk);
         tally.created += r.created; tally.skipped += r.skipped; tally.failed += r.failed;
+        failures.push(...(r.failures ?? []));   // échecs par-personne remontés par le serveur
       } catch (e) {
-        tally.failed += payload.slice(i, i + CHUNK).length;
-        failReason = (e as Error)?.message || 'erreur réseau';
+        // La requête entière a échoué (réseau/5xx) : pas de détail serveur → on marque tout le chunk.
+        const error = (e as Error)?.message || 'erreur réseau';
+        tally.failed += chunk.length;
+        failures.push(...chunk.map(p => ({ crmuserId: p.crmuser_id, name: p.name, error })));
       }
       setProgress({ done: Math.min(i + CHUNK, total), total, created: tally.created });
     }
     refresh();
     setBusy(null);
     setProgress(null);
-    setResult({ ...tally, reasons: tally.failed && failReason ? failReason : undefined });
+    setResult({ ...tally, failures });
   }
 
   return (
@@ -143,7 +147,13 @@ function GenerateMenu({ scope }: { scope: Scope }) {
             <div className="mb-1 px-3 py-1.5 text-xs text-gray-500 bg-gray-50 rounded-lg">
               ✓ {result.created} relevé{result.created > 1 ? 's' : ''} généré{result.created > 1 ? 's' : ''}
               {result.failed > 0 && <span className="text-red-500"> · {result.failed} échec{result.failed > 1 ? 's' : ''}</span>}
-              {result.reasons && <div className="text-red-400 mt-0.5 break-all">{result.reasons}</div>}
+              {result.failures.length > 0 && (
+                <ul className="mt-1 space-y-0.5 text-red-400">
+                  {result.failures.map(f => (
+                    <li key={f.crmuserId} className="break-all">• {f.name} — {f.error}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {people.map(u => {

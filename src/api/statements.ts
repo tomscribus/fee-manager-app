@@ -74,7 +74,7 @@ export const statementsApi = {
     req<{ data: number[] }>('/candidates').then(r => r.data),
 
   // Génération par lot CÔTÉ SERVEUR (le worker borne le débit CRM) → fiable & rapide.
-  generateAllBatch: (people: { crmuser_id: number; name: string; id_affiliate?: number }[]): Promise<{ created: number; skipped: number; failed: number }> =>
+  generateAllBatch: (people: { crmuser_id: number; name: string; id_affiliate?: number }[]): Promise<{ created: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] }> =>
     req('/generate-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
