@@ -24,10 +24,12 @@ const STATUS_COLORS: Record<StatementStatus, string> = {
 
 // Transitions pilotées par l'ADMIN. (validated → accepted est fait par le
 // commercial, pas l'admin → pas de bouton ici.)
+// Le PAIEMENT (accepted → paid) n'est PAS ici : il est réservé au DAF et passe par la
+// page Paiements (SoD). Le back rejette d'ailleurs 'paid' via /status. Un relevé accepté
+// n'a donc plus d'action de statut sur le détail (rien à faire pour l'admin/manager).
 const NEXT_STATUS: Partial<Record<StatementStatus, { status: StatementStatus; label: string; color: string }>> = {
   generated: { status: 'validated',  label: 'Valider',              color: 'bg-amber-500 hover:bg-amber-600 text-white' },
   contested: { status: 'validated',  label: 'Revalider',            color: 'bg-amber-500 hover:bg-amber-600 text-white' },
-  accepted:  { status: 'paid',       label: 'Marquer comme payé',   color: 'bg-green-600 hover:bg-green-700 text-white' },
 };
 
 function fmt(n: number) {
