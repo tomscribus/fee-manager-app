@@ -267,9 +267,11 @@ const columns = [
     ),
     enableColumnFilter: false,
   }),
-  col.accessor(row => row.total * 1.2, {
+  // Montant payé = TTC (×1,2) si assujetti, HT seul sinon (non-assujetti 293 B). Appliquer
+  // ×1,2 à tout le monde gonflait à tort le montant des non-assujettis.
+  col.accessor(row => (row.vatEligible !== false ? row.total * 1.2 : row.total), {
     id: 'totalTtc',
-    header: 'Total TTC',
+    header: 'À payer',
     cell: info => (
       <span className="tabular-nums font-semibold text-gray-900 text-[13px]">{fmt(info.getValue())}</span>
     ),
@@ -368,8 +370,10 @@ export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
   const { pageIndex, pageSize } = table.getState().pagination;
   const totalRows  = filteredRows.length;
   const totalPages = table.getPageCount();
-  const totalHt    = filteredRows.reduce((s, r) => s + r.original.total, 0);
-  const totalTtc   = totalHt * 1.2;
+  const totalHt      = filteredRows.reduce((s, r) => s + r.original.total, 0);
+  // Total à payer = somme des montants payables PAR relevé (TTC si assujetti, HT sinon),
+  // pas totalHt × 1,2 — sinon le grand total est faux dès qu'il y a un non-assujetti.
+  const totalPayable = filteredRows.reduce((s, r) => s + (r.original.vatEligible !== false ? r.original.total * 1.2 : r.original.total), 0);
 
   return (
     <div className="p-8 min-h-screen bg-gray-50/50">
@@ -410,7 +414,7 @@ export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
             <span className="text-gray-200">·</span>
             <span>Total HT <span className="font-medium text-gray-700">{fmt(totalHt)}</span></span>
             <span className="text-gray-200">·</span>
-            <span>Total TTC <span className="font-medium text-gray-700">{fmt(totalTtc)}</span></span>
+            <span>Total à payer <span className="font-medium text-gray-700">{fmt(totalPayable)}</span></span>
           </div>
         )}
 
