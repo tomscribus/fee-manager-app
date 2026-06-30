@@ -68,7 +68,6 @@ export const commercialApi = {
   current:          (token: string): Promise<Statement | null>     => req('/current', token),
   enrichCurrent:    (token: string): Promise<EnrichedItem[]>       => req('/current/enrich', token),
   enrichStatement:  (token: string, id: number): Promise<EnrichedItem[]> => req(`/${id}/enrich`, token),
-  estimateItems:        (token: string, estimateId: number): Promise<EstimateLineItem[]> => req(`/estimates/${estimateId}/items`, token),
   estimateItemsBatch:   (token: string): Promise<Record<string, EstimateLineItem[]>> => req('/current/estimate-items', token),
   estimateItemsBatchById: (token: string, id: number): Promise<Record<string, EstimateLineItem[]>> => req(`/${id}/estimate-items`, token),
   statements:       (token: string): Promise<Statement[]>          => req('', token),
