@@ -517,36 +517,45 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                   <p className="text-sm text-red-600">{(invoiceMutation.error as Error).message}</p>
                 )}
 
-                {ocrResult && (
-                  <div className={`rounded-xl border p-4 ${ocrResult.match ? 'bg-green-50 border-green-200' : 'bg-red-50 border-red-200'}`}>
-                    <div className="flex items-center gap-2 mb-2">
-                      <span className={`text-lg ${ocrResult.match ? 'text-green-600' : 'text-red-500'}`}>
-                        {ocrResult.match ? '✓' : '✗'}
-                      </span>
-                      <span className={`text-sm font-semibold ${ocrResult.match ? 'text-green-700' : 'text-red-700'}`}>
-                        {ocrResult.match ? 'Facture conforme' : 'Écarts détectés'}
-                      </span>
-                    </div>
-                    {!ocrResult.success && (
-                      <p className="text-xs text-red-600">{ocrResult.discrepancies[0]}</p>
-                    )}
-                    {ocrResult.success && (
-                      <div className="text-xs text-gray-600 space-y-0.5">
-                        {ocrResult.invoiceTotals.totalHt !== null && (
-                          <p>Total HT lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalHt)}</span></p>
-                        )}
-                        {ocrResult.invoiceTotals.totalTtc !== null && (
-                          <p>Total TTC lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalTtc)}</span></p>
-                        )}
-                        {ocrResult.discrepancies.length > 0 && (
-                          <ul className="mt-2 space-y-0.5 text-red-600">
-                            {ocrResult.discrepancies.map((d, i) => <li key={i}>• {d}</li>)}
-                          </ul>
-                        )}
+                {ocrResult && (() => {
+                  // 3 états distincts : conforme / écarts réels / facture ILLISIBLE.
+                  // Un OCR qui n'a pas pu LIRE le PDF (success=false) ne veut PAS dire que la
+                  // facture est non conforme — il ne faut pas afficher « Écarts détectés ».
+                  const state = ocrResult.match ? 'ok' : ocrResult.success ? 'mismatch' : 'unreadable';
+                  const ui = {
+                    ok:         { box: 'bg-green-50 border-green-200', icon: 'text-green-600', text: 'text-green-700', glyph: '✓', title: 'Facture conforme' },
+                    mismatch:   { box: 'bg-red-50 border-red-200',     icon: 'text-red-500',   text: 'text-red-700',   glyph: '✗', title: 'Écarts détectés' },
+                    unreadable: { box: 'bg-amber-50 border-amber-200', icon: 'text-amber-600', text: 'text-amber-700', glyph: '⚠', title: 'Lecture de la facture impossible' },
+                  }[state];
+                  return (
+                    <div className={`rounded-xl border p-4 ${ui.box}`}>
+                      <div className="flex items-center gap-2 mb-2">
+                        <span className={`text-lg ${ui.icon}`}>{ui.glyph}</span>
+                        <span className={`text-sm font-semibold ${ui.text}`}>{ui.title}</span>
                       </div>
-                    )}
-                  </div>
-                )}
+                      {state === 'unreadable' && (
+                        <p className="text-xs text-amber-700">
+                          Le PDF n'a pas pu être analysé (scanné, protégé ou illisible). Vérifie le fichier et redépose-le — ta facture n'est pas remise en cause.
+                        </p>
+                      )}
+                      {ocrResult.success && (
+                        <div className="text-xs text-gray-600 space-y-0.5">
+                          {ocrResult.invoiceTotals.totalHt !== null && (
+                            <p>Total HT lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalHt)}</span></p>
+                          )}
+                          {ocrResult.invoiceTotals.totalTtc !== null && (
+                            <p>Total TTC lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalTtc)}</span></p>
+                          )}
+                          {ocrResult.discrepancies.length > 0 && (
+                            <ul className="mt-2 space-y-0.5 text-red-600">
+                              {ocrResult.discrepancies.map((d, i) => <li key={i}>• {d}</li>)}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
