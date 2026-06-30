@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getMyBilling, updateMyBilling } from '../api/billing';
+import { normalizeIban } from '../lib/iban';   // validation client (miroir serveur)
 
 export function MyBillingPage() {
   const qc = useQueryClient();
@@ -39,6 +40,9 @@ export function MyBillingPage() {
   if (isLoading) return <div className="p-8 text-gray-500">Chargement…</div>;
   if (error)     return <div className="p-8 text-red-600">Erreur : {(error as Error).message}</div>;
 
+  // Invalide seulement si on a saisi quelque chose (vide = inchangé, autorisé).
+  const ibanInvalid = iban.trim() !== '' && normalizeIban(iban) === null;
+
   return (
     <div className="p-8 max-w-xl">
       <header className="mb-6">
@@ -66,13 +70,15 @@ export function MyBillingPage() {
           <label className="block text-sm font-medium text-gray-700 mb-1.5">IBAN</label>
           <input
             value={iban}
-            onChange={e => setIban(e.target.value)}
+            onChange={e => setIban(e.target.value.toUpperCase())}
             placeholder={data?.has_iban ? `•••• ${data.iban_last4} (laisser vide pour ne pas changer)` : 'FR76 …'}
-            className="w-full px-3 py-2 text-sm font-mono border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
+            className={`w-full px-3 py-2 text-sm font-mono border rounded-lg focus:outline-none focus:ring-2 ${ibanInvalid ? 'border-red-300 focus:ring-red-100 focus:border-red-400' : 'border-gray-200 focus:ring-blue-100 focus:border-blue-300'}`}
           />
-          <p className="text-xs text-gray-400 mt-1.5">
-            L'IBAN est automatiquement formaté en majuscules.{data?.has_iban ? ` IBAN enregistré, se terminant par ${data.iban_last4}.` : ''}
-          </p>
+          {ibanInvalid
+            ? <p className="text-xs text-red-600 mt-1.5">IBAN invalide (vérifiez le pays, la longueur et la clé de contrôle).</p>
+            : <p className="text-xs text-gray-400 mt-1.5">
+                Mis en majuscules automatiquement.{data?.has_iban ? ` IBAN enregistré, se terminant par ${data.iban_last4}.` : ''}
+              </p>}
         </div>
 
         {/* BIC */}
@@ -106,7 +112,7 @@ export function MyBillingPage() {
         <div className="flex items-center gap-3 pt-1">
           <button
             onClick={() => mutation.mutate()}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || ibanInvalid}
             className="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
           >
             Enregistrer

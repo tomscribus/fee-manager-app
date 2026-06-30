@@ -266,6 +266,7 @@ export function StatementDetailPage() {
 
   const [showAddItem,  setShowAddItem]  = useState(false);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
+  const [actionErr,    setActionErr]    = useState<string | null>(null);   // erreurs valider/éditer
 
   const { data: statement, isLoading } = useQuery<Statement>({
     queryKey: ['statement', statementId],
@@ -324,7 +325,8 @@ export function StatementDetailPage() {
 
   const statusMutation = useMutation({
     mutationFn: (status: StatementStatus) => statementsApi.updateStatus(statementId, status),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['statement', statementId] }),
+    onSuccess: () => { setActionErr(null); queryClient.invalidateQueries({ queryKey: ['statement', statementId] }); },
+    onError: (e: Error) => setActionErr(e.message),   // sinon « Valider » échouait en SILENCE
   });
 
   // Admin surcharge le montant d'une ligne (avec justification) sur un relevé à valider.
@@ -332,9 +334,11 @@ export function StatementDetailPage() {
     mutationFn: ({ itemId, amount, comment }: { itemId: number; amount: number; comment: string }) =>
       statementsApi.editFeeItem(statementId, itemId, amount, comment),
     onSuccess: () => {
+      setActionErr(null);
       queryClient.invalidateQueries({ queryKey: ['statement', statementId] });
       setEditingItemId(null);
     },
+    onError: (e: Error) => setActionErr(e.message),   // édition de montant qui échouait en silence
   });
 
   // Coche « lu/vérifié » par ligne (aide à la revue). Mise à jour optimiste pour
@@ -391,6 +395,13 @@ export function StatementDetailPage() {
         >
           ← Statements
         </button>
+
+        {actionErr && (
+          <div className="mb-4 flex items-start gap-2 px-4 py-3 rounded-lg bg-red-50 text-red-700 text-sm">
+            <span className="flex-1">{actionErr}</span>
+            <button onClick={() => setActionErr(null)} className="text-red-400 hover:text-red-600" aria-label="Fermer">✕</button>
+          </div>
+        )}
 
         {isLoading && (
           <div className="bg-white rounded-2xl border border-gray-100 p-16 text-center text-gray-300 text-sm">

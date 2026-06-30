@@ -26,11 +26,13 @@ export function PaymentsPage() {
     setSelected(prev => prev.size === payable.length ? new Set() : new Set(payable.map(r => r.id)));
   }
 
-  async function onSepa() {
-    setErr(null); setMsg(null);
-    try { await downloadSepa([...selected]); setMsg('Fichier SEPA téléchargé — déposez-le sur le portail de la banque.'); }
-    catch (e) { setErr((e as Error).message); }
-  }
+  // useMutation (et non un async nu) → bouton désactivé pendant l'appel : un double-clic
+  // ne génère plus DEUX fichiers SEPA pour les mêmes bénéficiaires.
+  const sepaMutation = useMutation({
+    mutationFn: () => downloadSepa([...selected]),
+    onSuccess: () => { setErr(null); setMsg('Fichier SEPA téléchargé — déposez-le sur le portail de la banque.'); },
+    onError: (e: Error) => { setMsg(null); setErr(e.message); },
+  });
 
   const markMutation = useMutation({
     mutationFn: () => markPaid([...selected]),
@@ -102,11 +104,11 @@ export function PaymentsPage() {
         <span className="text-sm text-gray-500">{selected.size} sélectionné(s) · <span className="font-semibold text-gray-700">{fmt(selTotal)}</span></span>
         <div className="flex-1" />
         <button
-          onClick={onSepa}
-          disabled={selected.size === 0 || !configured}
+          onClick={() => sepaMutation.mutate()}
+          disabled={selected.size === 0 || !configured || sepaMutation.isPending}
           className="px-4 py-2 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
         >
-          Générer le fichier SEPA
+          {sepaMutation.isPending ? 'Génération…' : 'Générer le fichier SEPA'}
         </button>
         <button
           onClick={() => markMutation.mutate()}
