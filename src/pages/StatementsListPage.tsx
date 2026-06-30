@@ -96,7 +96,9 @@ function GenerateMenu({ scope }: { scope: Scope }) {
     } catch { /* repli : on tente tout le monde */ }
 
     const payload = targets.map(u => ({ crmuser_id: u.id, name: u.user_name, id_affiliate: u.id_affiliate }));
-    const CHUNK = 30;
+    // Petits chunks → le compteur avance plus tôt et plus souvent (feedback). Le débit
+    // CRM reste borné côté serveur (sémaphore concurrency=8), pas par la taille du chunk.
+    const CHUNK = 10;
     const total = payload.length;
     const tally = { created: 0, skipped: 0, failed: 0 };
     const failures: { crmuserId: number; name: string; error: string }[] = [];
@@ -141,7 +143,7 @@ function GenerateMenu({ scope }: { scope: Scope }) {
           {busy === 'all' && progress && (
             <div className="mb-1 px-3 py-2 bg-blue-50/50 rounded-lg">
               <div className="flex items-center justify-between text-xs text-blue-700 mb-1.5">
-                <span>{progress.total === 0 ? 'Préparation…' : `${progress.created} relevé${progress.created > 1 ? 's' : ''} · ${progress.done}/${progress.total} traités`}</span>
+                <span>{progress.total === 0 ? 'Recherche des dossiers installés…' : `${progress.created} relevé${progress.created > 1 ? 's' : ''} · ${progress.done}/${progress.total} traités`}</span>
                 <span className="tabular-nums text-blue-400">{progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%</span>
               </div>
               <div className={`h-1.5 bg-blue-100 rounded-full overflow-hidden ${progress.total === 0 ? 'animate-pulse' : ''}`}>
