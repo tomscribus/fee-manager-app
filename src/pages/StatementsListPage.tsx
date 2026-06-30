@@ -15,6 +15,7 @@ import {
   type FilterFn,
 } from '@tanstack/react-table';
 import { statementsApi, type Statement, type StatementStatus } from '../api/statements';
+import { periodLabel } from '../lib/period';
 import { getCommerciaux, type CrmUser } from '../api/commerciaux';
 import { FacetedFilter, type FacetOption } from '../components/FacetedFilter';
 
@@ -232,11 +233,14 @@ const columns = [
     cell: info => <span className="font-medium text-gray-800">{info.getValue()}</span>,
     filterFn: commercialFilterFn,
   }),
-  col.accessor('createdAt', {
+  // Période = plage des dates de POSE (min→max), pas le mois de génération. Tri sur la
+  // pose la plus récente (repli createdAt). Plage fournie par l'API (min/maxInstallDate).
+  col.accessor(row => row.maxInstallDate ?? row.createdAt, {
+    id: 'period',
     header: 'Période',
     cell: info => (
       <span className="text-gray-600 text-[13px]">
-        {new Date(info.getValue()).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}
+        {periodLabel(info.row.original.minInstallDate, info.row.original.maxInstallDate, info.row.original.createdAt)}
       </span>
     ),
     sortingFn: 'datetime',
@@ -315,7 +319,7 @@ export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
   const [activeCommercials, setActiveCommercials] = useState<Set<string>>(new Set());
   // Catégories : on stocke les DÉCOCHÉES (défaut vide = tout coché).
   const [excludedCats,     setExcludedCats]      = useState<Set<string>>(new Set());
-  const [sorting,          setSorting]          = useState<SortingState>([{ id: 'createdAt', desc: true }]);
+  const [sorting,          setSorting]          = useState<SortingState>([{ id: 'period', desc: true }]);
 
   const { data: allStatements = [], isLoading } = useQuery<Statement[]>({
     queryKey: ['statements'],

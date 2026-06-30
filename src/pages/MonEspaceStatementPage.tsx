@@ -4,6 +4,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
 import type { Statement, StatementStatus } from '../api/statements';
 import { getMyBilling } from '../api/billing';
+import { periodLabel, installRange } from '../lib/period';
 
 
 const STATUS_LABELS: Record<StatementStatus, string> = {
@@ -141,7 +142,8 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   async function printAppelFacture() {
     if (!statement) return;
     try {
-    const periode = new Date(statement.createdAt).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    const range = installRange(statement.items);
+    const periode = periodLabel(range.min, range.max, statement.createdAt);
     const perimetre = [...new Set(rows.flatMap(r => r.item.categories ?? []))].join(', ');
     const num = String(statement.id).padStart(4, '0');
     // Intl fr-FR utilise une espace fine insécable (U+202F) absente de la police

@@ -43,6 +43,10 @@ export type Statement = {
   items: FeeItem[];
   itemCount?: number;
   categories?: string[];
+  // Période réelle (du plus ancien au plus récent des dates de pose) — fournie par la
+  // liste ; sur le détail/PDF on la recalcule depuis items[].installDate.
+  minInstallDate?: string | null;
+  maxInstallDate?: string | null;
 };
 
 import { apiFetch, authHeaders, API_ORIGIN } from './http';
