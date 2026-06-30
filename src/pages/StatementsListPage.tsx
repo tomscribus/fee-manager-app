@@ -41,6 +41,7 @@ function GenerateMenu({ scope }: { scope: Scope }) {
   const [result, setResult] = useState<{ created: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; created: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const [q, setQ] = useState('');   // recherche dans la liste des personnes
 
   // Fermeture au clic-extérieur / Échap (mais pas pendant une génération en cours).
   useEffect(() => {
@@ -62,6 +63,10 @@ function GenerateMenu({ scope }: { scope: Scope }) {
   const people = scope === 'all'
     ? peopleRaw
     : peopleRaw.filter(u => scope === 'affiliate' ? u.id_affiliate > 0 : u.id_affiliate === 0);
+
+  // Filtre de recherche sur le nom — la liste peut faire ~99 personnes.
+  const term = q.trim().toLowerCase();
+  const visiblePeople = term ? people.filter(u => u.user_name.toLowerCase().includes(term)) : people;
 
   // Feed unifié : on génère par crmuser_id, le CRM résout la population. Un membre
   // d'agence renvoie un feed vide → pas de relevé (couvert par l'agence). Donc on
@@ -156,7 +161,15 @@ function GenerateMenu({ scope }: { scope: Scope }) {
               )}
             </div>
           )}
-          {people.map(u => {
+          <input
+            type="text"
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Rechercher une personne…"
+            autoFocus
+            className="w-full mb-1 px-3 py-2 text-sm rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300"
+          />
+          {visiblePeople.map(u => {
             const isAgency = (u.owned_affiliate_id ?? 0) > 0;
             const isMember = !isAgency && u.id_affiliate > 0;
             return (
@@ -176,6 +189,9 @@ function GenerateMenu({ scope }: { scope: Scope }) {
               </div>
             );
           })}
+          {visiblePeople.length === 0 && (
+            <div className="px-3 py-3 text-center text-xs text-gray-400">Aucun résultat</div>
+          )}
         </div>
       )}
     </div>
