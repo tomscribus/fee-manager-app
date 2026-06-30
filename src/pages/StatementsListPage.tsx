@@ -64,9 +64,12 @@ function GenerateMenu({ scope }: { scope: Scope }) {
     ? peopleRaw
     : peopleRaw.filter(u => scope === 'affiliate' ? u.id_affiliate > 0 : u.id_affiliate === 0);
 
+  // On retire les MEMBRES d'agence : leur feed est vide (couverts par l'agence) → générer
+  // pour eux ne produit jamais de relevé. On garde les agences et les indépendants.
+  const generatable = people.filter(u => (u.owned_affiliate_id ?? 0) > 0 || u.id_affiliate === 0);
   // Filtre de recherche sur le nom — la liste peut faire ~99 personnes.
   const term = q.trim().toLowerCase();
-  const visiblePeople = term ? people.filter(u => u.user_name.toLowerCase().includes(term)) : people;
+  const visiblePeople = term ? generatable.filter(u => u.user_name.toLowerCase().includes(term)) : generatable;
 
   // Feed unifié : on génère par crmuser_id, le CRM résout la population. Un membre
   // d'agence renvoie un feed vide → pas de relevé (couvert par l'agence). Donc on
@@ -171,13 +174,11 @@ function GenerateMenu({ scope }: { scope: Scope }) {
           />
           {visiblePeople.map(u => {
             const isAgency = (u.owned_affiliate_id ?? 0) > 0;
-            const isMember = !isAgency && u.id_affiliate > 0;
             return (
               <div key={u.id} className="flex items-center justify-between px-3 py-1.5 text-sm hover:bg-gray-50 rounded-lg">
                 <span className="text-gray-700">
                   {u.user_name}
                   {isAgency && <span className="ml-1.5 text-xs text-blue-500">agence</span>}
-                  {isMember && <span className="ml-1.5 text-xs text-gray-300">membre · couvert par l'agence</span>}
                 </span>
                 <button
                   onClick={() => generateOne(u)}
