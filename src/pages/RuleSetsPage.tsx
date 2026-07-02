@@ -1,10 +1,17 @@
-import { useState } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext, useSortable, arrayMove, verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { ConditionList } from '../components/ConditionList';
 import { getRuleSets, createRuleSet, updateRuleSet, deleteRuleSet } from '../api/rule-sets';
 import { getRules } from '../api/rules';
 import { getDataSources, type DataSource } from '../api/datasources';
-import { ConditionType, type RuleSet, type Condition, type CreateRuleSetPayload } from '../api/types';
+import { ConditionType, type RuleSet, type RuleSetMode, type Condition, type CreateRuleSetPayload } from '../api/types';
 
 function DataSourceSelect({ value, onChange, dataSources }: {
   value: number | null;
@@ -23,6 +30,29 @@ function DataSourceSelect({ value, onChange, dataSources }: {
   );
 }
 
+// Cumulatif = s'additionne aux autres ; Exclusif = court-circuite tout le reste pour le
+// devis dès qu'il produit (les exclusifs sont ordonnés par priorité, réglée au drag).
+function ModeToggle({ mode, onChange }: { mode: RuleSetMode; onChange: (m: RuleSetMode) => void }) {
+  return (
+    <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden text-xs shrink-0">
+      {(['cumulative', 'exclusive'] as RuleSetMode[]).map(m => (
+        <button
+          key={m}
+          type="button"
+          onClick={() => onChange(m)}
+          className={`px-3 py-1.5 font-medium transition-colors ${
+            mode === m
+              ? m === 'exclusive' ? 'bg-amber-500 text-white' : 'bg-blue-500 text-white'
+              : 'bg-white text-gray-500 hover:bg-gray-50'
+          }`}
+        >
+          {m === 'cumulative' ? 'Cumulatif' : 'Exclusif'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 type ConditionWithId = Condition & { id: string };
 type RuleStub = { id: number; ruleSetId: number };
 
@@ -35,10 +65,16 @@ function newCondition(): ConditionWithId {
   };
 }
 
-function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ruleCount: number; dataSources: DataSource[] }) {
+function RuleSetCard({ ruleSet, ruleCount, dataSources, dragHandle }: {
+  ruleSet: RuleSet;
+  ruleCount: number;
+  dataSources: DataSource[];
+  dragHandle?: ReactNode;
+}) {
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [name, setName]         = useState(ruleSet.name);
+  const [mode, setMode]         = useState<RuleSetMode>(ruleSet.mode);
   const [dataSourceId, setDataSourceId] = useState<number | null>(ruleSet.dataSourceId);
   const [conditions, setConditions] = useState<ConditionWithId[]>(
     ruleSet.conditions.length > 0
@@ -59,6 +95,7 @@ function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ru
   function handleSave() {
     update.mutate({
       name,
+      mode,
       dataSourceId,
       conditions: conditions.map(({ id: _id, ...c }) => c),
     });
@@ -72,6 +109,7 @@ function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ru
   return (
     <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
       <div className="px-5 py-4 flex items-center gap-4">
+        {dragHandle}
         <button
           onClick={() => setExpanded(e => !e)}
           className="text-gray-400 hover:text-gray-600 transition-colors text-sm"
@@ -80,7 +118,14 @@ function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ru
         </button>
 
         <div className="flex-1 min-w-0">
-          <p className="font-medium text-gray-800 text-sm truncate">{ruleSet.name}</p>
+          <p className="font-medium text-gray-800 text-sm truncate flex items-center gap-2">
+            {ruleSet.name}
+            {ruleSet.mode === 'exclusive' && (
+              <span className="text-[10px] font-semibold uppercase tracking-wide bg-amber-100 text-amber-700 rounded px-1.5 py-0.5">
+                Exclusif · p{ruleSet.priority}
+              </span>
+            )}
+          </p>
           <p className="text-xs text-gray-400 mt-0.5">
             {ruleSet.conditions.length} condition{ruleSet.conditions.length !== 1 ? 's' : ''}
             <span className="mx-1.5">·</span>
@@ -119,6 +164,16 @@ function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ru
 
           <div>
             <label className="text-xs font-medium text-gray-500 block mb-1.5">
+              Mode
+              <span className="ml-1 font-normal text-gray-400">
+                (exclusif = court-circuite tout le reste pour le devis dès qu'il produit ; priorité réglée par glisser-déposer)
+              </span>
+            </label>
+            <ModeToggle mode={mode} onChange={setMode} />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-gray-500 block mb-1.5">
               Source de données
               <span className="ml-1 font-normal text-gray-400">(le set ne s'évalue que sur ce feed)</span>
             </label>
@@ -152,10 +207,32 @@ function RuleSetCard({ ruleSet, ruleCount, dataSources }: { ruleSet: RuleSet; ru
   );
 }
 
+// Carte exclusive glissable (le drag règle la priorité).
+function SortableRuleSetCard(props: { ruleSet: RuleSet; ruleCount: number; dataSources: DataSource[] }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: props.ruleSet.id });
+  const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 };
+  return (
+    <div ref={setNodeRef} style={style}>
+      <RuleSetCard
+        {...props}
+        dragHandle={
+          <button
+            {...attributes}
+            {...listeners}
+            title="Glisser pour changer la priorité"
+            className="cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 text-sm leading-none"
+          >⠿</button>
+        }
+      />
+    </div>
+  );
+}
+
 export function RuleSetsPage() {
   const queryClient = useQueryClient();
   const [creating, setCreating]     = useState(false);
   const [newName, setNewName]       = useState('');
+  const [newMode, setNewMode]       = useState<RuleSetMode>('cumulative');
   const [newDataSourceId, setNewDataSourceId] = useState<number | null>(null);
   const [newConditions, setNewConditions] = useState<ConditionWithId[]>([newCondition()]);
 
@@ -179,12 +256,40 @@ export function RuleSetsPage() {
     ruleCountBySet.set(r.ruleSetId, (ruleCountBySet.get(r.ruleSetId) ?? 0) + 1);
   }
 
+  // Ordre local optimiste (comme la liste des règles) : les exclusifs sont triés par
+  // priorité décroissante et réordonnables au drag ; les cumulatifs suivent (ordre libre).
+  const [ordered, setOrdered] = useState<RuleSet[]>([]);
+  useEffect(() => { setOrdered(ruleSets); }, [ruleSets]);
+
+  const exclusive  = ordered.filter(s => s.mode === 'exclusive').sort((a, b) => b.priority - a.priority);
+  const cumulative = ordered.filter(s => s.mode !== 'exclusive');
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+
+  async function handleDragEnd(e: DragEndEvent) {
+    const { active, over } = e;
+    if (!over || active.id === over.id) return;
+    const from = exclusive.findIndex(s => s.id === active.id);
+    const to   = exclusive.findIndex(s => s.id === over.id);
+    if (from < 0 || to < 0) return;
+    const reordered = arrayMove(exclusive, from, to);
+    // priorité = plus haut dans la liste ⇒ plus grand (même convention que les règles).
+    const updates = reordered.map((s, i) => ({ id: s.id, priority: reordered.length - i }));
+    setOrdered(prev => prev.map(s => {
+      const u = updates.find(x => x.id === s.id);
+      return u ? { ...s, priority: u.priority } : s;
+    }));
+    await Promise.all(updates.map(u => updateRuleSet(u.id, { priority: u.priority })));
+    queryClient.invalidateQueries({ queryKey: ['rule-sets'] });
+  }
+
   const create = useMutation({
     mutationFn: (payload: CreateRuleSetPayload) => createRuleSet(payload),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['rule-sets'] });
       setCreating(false);
       setNewName('');
+      setNewMode('cumulative');
       setNewDataSourceId(null);
       setNewConditions([newCondition()]);
     },
@@ -193,6 +298,7 @@ export function RuleSetsPage() {
   function handleCreate() {
     create.mutate({
       name:         newName,
+      mode:         newMode,
       dataSourceId: newDataSourceId,
       conditions:   newConditions.map(({ id: _id, ...c }) => c),
     });
@@ -231,6 +337,11 @@ export function RuleSetsPage() {
               </div>
 
               <div>
+                <label className="text-xs font-medium text-gray-500 block mb-1.5">Mode</label>
+                <ModeToggle mode={newMode} onChange={setNewMode} />
+              </div>
+
+              <div>
                 <label className="text-xs font-medium text-gray-500 block mb-1.5">
                   Source de données
                   <span className="ml-1 font-normal text-gray-400">(le set ne s'évalue que sur ce feed)</span>
@@ -248,7 +359,7 @@ export function RuleSetsPage() {
 
               <div className="flex justify-end gap-2">
                 <button
-                  onClick={() => { setCreating(false); setNewName(''); setNewDataSourceId(null); setNewConditions([newCondition()]); }}
+                  onClick={() => { setCreating(false); setNewName(''); setNewMode('cumulative'); setNewDataSourceId(null); setNewConditions([newCondition()]); }}
                   className="px-4 py-2 text-sm text-gray-500 hover:text-gray-700 transition-colors"
                 >Annuler</button>
                 <button
@@ -263,7 +374,34 @@ export function RuleSetsPage() {
           </div>
         )}
 
-        {ruleSets.map(rs => (
+        {/* Groupes EXCLUSIFS — ordonnés par priorité, glisser-déposer pour réordonner. */}
+        {exclusive.length > 0 && (
+          <div className="space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-amber-600 flex items-center gap-2">
+              Exclusifs <span className="font-normal normal-case text-gray-400">— court-circuit, du + prioritaire au moins (glisser pour réordonner)</span>
+            </p>
+            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+              <SortableContext items={exclusive.map(s => s.id)} strategy={verticalListSortingStrategy}>
+                <div className="space-y-3">
+                  {exclusive.map(rs => (
+                    <SortableRuleSetCard
+                      key={rs.id}
+                      ruleSet={rs}
+                      ruleCount={ruleCountBySet.get(rs.id) ?? 0}
+                      dataSources={dataSources}
+                    />
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          </div>
+        )}
+
+        {/* Groupes CUMULATIFS — s'additionnent, ordre indifférent. */}
+        {cumulative.length > 0 && exclusive.length > 0 && (
+          <p className="text-xs font-semibold uppercase tracking-wide text-gray-400 pt-2">Cumulatifs</p>
+        )}
+        {cumulative.map(rs => (
           <RuleSetCard
             key={rs.id}
             ruleSet={rs}

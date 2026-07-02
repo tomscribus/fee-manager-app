@@ -19,14 +19,14 @@ import { GoogleGate } from './components/GoogleGate';
 
 export default function App() {
   const gate = useGoogleGate();
-  const { token, identity, login } = useAuth();
+  const { token, identity, impersonateAs, impersonating } = useAuth();
 
   if (!gate.passed) return <GoogleGate onCredential={gate.signIn} error={gate.error} />;
   if (!identity) return null;
 
   return (
     <BrowserRouter>
-      <DevBanner currentToken={token} onSwitch={login} />
+      <DevBanner canImpersonate={identity.canImpersonate} impersonating={impersonating} onImpersonate={impersonateAs} />
       <Layout role={identity.role} name={identity.name} canPay={identity.canPay}>
         <Routes>
           {/* Shared routes — different component based on role */}

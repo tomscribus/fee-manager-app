@@ -119,5 +119,6 @@ export async function ensureAuth(): Promise<void> {
 export function ssoLogout(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
+  localStorage.removeItem('impersonate_token');   // ne pas garder une impersonation après logout
   redirectToLogin();
 }

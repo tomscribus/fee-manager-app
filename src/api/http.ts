@@ -2,7 +2,14 @@ export const API_ORIGIN = (import.meta.env.VITE_API_URL as string | undefined) ?
 
 export function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const token = localStorage.getItem('commercial_token') ?? '';
-  return { Authorization: `Bearer ${token}`, ...extra };
+  // Impersonation : un admin qui « incarne » un autre rôle envoie ce header ; le backend
+  // ne l'applique QUE si le vrai token est admin + DEV_IMPERSONATION (sinon ignoré).
+  const impersonate = localStorage.getItem('impersonate_token');
+  return {
+    Authorization: `Bearer ${token}`,
+    ...(impersonate ? { 'X-Impersonate': impersonate } : {}),
+    ...extra,
+  };
 }
 
 // Wrapper fetch commun à toute l'app. En SSO, retry-on-401 : si l'access token a

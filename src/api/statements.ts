@@ -9,6 +9,7 @@ export type FeeItem = {
   dealName: string | null;
   amount: number;
   computedAmount: number | null;     // montant moteur d'origine (avant ajustement admin)
+  totalTtc: number | null;           // TTC du DEVIS (valeur de la vente), informatif
   adjustmentComment: string | null;  // justification de l'ajustement admin
   rulesDetail: {
     ruleId: number;

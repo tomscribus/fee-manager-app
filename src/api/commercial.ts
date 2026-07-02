@@ -49,7 +49,13 @@ export class InvoiceValidationError extends Error {
 }
 
 async function req<T>(path: string, token: string, method = 'GET', body?: BodyInit): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  // Propager l'impersonation : quand un admin incarne un commercial, ses appels doivent
+  // porter X-Impersonate (sinon le backend voit l'admin, pas le commercial).
+  const impersonate = localStorage.getItem('impersonate_token');
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    ...(impersonate ? { 'X-Impersonate': impersonate } : {}),
+  };
   // A string body is JSON (FormData sets its own multipart Content-Type).
   if (typeof body === 'string') headers['Content-Type'] = 'application/json';
   const res = await apiFetch(`${BASE}${path}`, { method, headers, body });

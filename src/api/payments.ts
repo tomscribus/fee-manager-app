@@ -48,6 +48,11 @@ export async function markPaid(statementIds: number[]): Promise<number> {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body:    JSON.stringify({ statementIds }),
   });
-  if (!res.ok) throw new Error('Erreur lors du marquage payé');
+  if (!res.ok) {
+    // Remonte le message serveur (ex. échec CRM fee_status → « réessayez Payer »),
+    // pas un générique. La sélection reste en place côté page → re-cliquer retente.
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error ?? 'Erreur lors du marquage payé');
+  }
   return (await res.json()).paid ?? 0;
 }

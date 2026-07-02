@@ -44,10 +44,16 @@ export type Conclusion = {
   aggregate?: 'sum';
 };
 
+export type RuleSetMode = 'cumulative' | 'exclusive';
+
 export type RuleSet = {
   id:           number;
   name:         string;
   enabled:      boolean;
+  // 'cumulative' (défaut) = s'additionne ; 'exclusive' = court-circuite le reste pour le
+  // devis dès qu'il produit. `priority` ordonne les exclusifs (plus grand = 1er évalué).
+  mode:         RuleSetMode;
+  priority:     number;
   dataSourceId: number | null;
   conditions:   Condition[];
 };
@@ -55,6 +61,8 @@ export type RuleSet = {
 export type CreateRuleSetPayload = {
   name:          string;
   enabled?:      boolean;
+  mode?:         RuleSetMode;
+  priority?:     number;
   dataSourceId?: number | null;
   conditions:    Condition[];
 };

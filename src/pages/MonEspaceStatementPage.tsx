@@ -417,6 +417,12 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                                       ))}
                                     </div>
                                   )}
+                                  {item.totalTtc != null && (
+                                    <div className="flex items-baseline justify-between gap-3 text-sm mt-2.5 pt-2.5 border-t border-gray-100 font-medium">
+                                      <span className="text-gray-500">Total devis</span>
+                                      <span className="tabular-nums text-gray-700 shrink-0">{fmt(item.totalTtc)} TTC</span>
+                                    </div>
+                                  )}
                                 </div>
                                 {/* Calcul de la commission */}
                                 <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">

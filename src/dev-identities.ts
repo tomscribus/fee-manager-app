@@ -4,11 +4,10 @@ function makeDevJwt(claims: Record<string, unknown>): string {
   return `${header}.${payload}.dev`;
 }
 
-// Dev auth (DevBanner + auto-login) is on in `vite dev`, and can be enabled
-// on a deployed build by setting VITE_ENABLE_DEV_AUTH=true (demo/staging only —
-// the fake JWT is unsigned and lets anyone pick any role).
-export const DEV_AUTH_ENABLED =
-  import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEV_AUTH === 'true';
+// Auto-login dev (base = token .dev admin) UNIQUEMENT en `vite dev` (localhost).
+// En prod, le SSO réel est obligatoire ; la bannière d'impersonation n'apparaît que si
+// le backend l'autorise (vrai admin + DEV_IMPERSONATION) via identity.canImpersonate.
+export const DEV_AUTH_ENABLED = import.meta.env.DEV;
 
 export interface DevIdentity {
   label: string;

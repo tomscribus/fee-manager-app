@@ -1,22 +1,23 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { DEV_IDENTITIES, DEV_AUTH_ENABLED, devTokenFor } from '../dev-identities';
+import { DEV_IDENTITIES, devTokenFor } from '../dev-identities';
 
 interface Props {
-  currentToken: string;
-  onSwitch: (token: string) => void;
+  canImpersonate: boolean;          // n'affiche la bannière que si le backend l'autorise
+  impersonating: string | null;     // token d'impersonation courant (null = soi)
+  onImpersonate: (token: string | null) => void;
 }
 
-export function DevBanner({ currentToken, onSwitch }: Props) {
-  const navigate     = useNavigate();
-  const queryClient  = useQueryClient();
-  const [id, setId]     = useState('');
+export function DevBanner({ canImpersonate, impersonating, onImpersonate }: Props) {
+  const navigate    = useNavigate();
+  const queryClient = useQueryClient();
+  const [id, setId] = useState('');
 
-  if (!DEV_AUTH_ENABLED) return null;
+  if (!canImpersonate) return null;
 
-  function handleSwitch(token: string) {
-    onSwitch(token);
+  function apply(token: string | null) {
+    onImpersonate(token);
     queryClient.clear();
     navigate('/statements');
   }
@@ -25,29 +26,35 @@ export function DevBanner({ currentToken, onSwitch }: Props) {
     e.preventDefault();
     const n = Number(id);
     if (!Number.isInteger(n) || n <= 0) return;
-    handleSwitch(devTokenFor(n));
+    apply(devTokenFor(n));
+    setId('');
   }
+
+  // "Moi" = pas d'impersonation (le vrai admin). Les autres identités = incarner un rôle.
+  const targets = DEV_IDENTITIES.filter(d => d.label !== 'Admin');
 
   return (
     <div className="fixed top-4 right-4 z-50 flex items-center gap-2 bg-gray-900 text-white text-xs rounded-xl px-3 py-2 shadow-lg opacity-80 hover:opacity-100 transition-opacity">
-      <span className="text-gray-400 mr-1">dev</span>
-      {DEV_IDENTITIES.map(({ label, token }) => (
+      <span className="text-gray-400 mr-1">incarner</span>
+      <button
+        onClick={() => apply(null)}
+        className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
+          !impersonating ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700'
+        }`}
+      >Moi</button>
+      {targets.map(({ label, token }) => (
         <button
           key={label}
-          onClick={() => handleSwitch(token)}
+          onClick={() => apply(token)}
           className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-            currentToken === token
-              ? 'bg-blue-600 text-white'
-              : 'text-gray-300 hover:bg-gray-700'
+            impersonating === token ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700'
           }`}
-        >
-          {label}
-        </button>
+        >{label}</button>
       ))}
 
       <span className="w-px h-4 bg-gray-700 mx-1" />
 
-      {/* Impersonne n'importe quel crmuser par son id (interne ou agence). */}
+      {/* Incarne n'importe quel crmuser par son id (interne ou agence). */}
       <form onSubmit={handleCustom} className="flex items-center gap-1">
         <input
           value={id}

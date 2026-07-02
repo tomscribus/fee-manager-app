@@ -1,76 +1,50 @@
 import { useState, useEffect } from 'react';
 import { DEV_IDENTITIES, DEV_AUTH_ENABLED } from '../dev-identities';
-import { SSO_MODE } from '../auth/sso';
 import { apiFetch, authHeaders, API_ORIGIN } from '../api/http';
 
 export type Scope = 'all' | 'affiliate' | 'internal';
-export type Identity = { id: number; name: string; role: string; canPay: boolean; scope: Scope };
+export type Identity = {
+  id: number; name: string; role: string; canPay: boolean; scope: Scope;
+  canImpersonate: boolean;   // vrai admin + DEV_IMPERSONATION (ou local) → bannière d'impersonation
+};
 
-const TOKEN_KEY = 'commercial_token';
-
-function decodeJwtClaims(token: string): Record<string, unknown> | null {
-  try {
-    const [, payload] = token.split('.');
-    if (!payload) return null;
-    const base64 = payload.replace(/-/g, '+').replace(/_/g, '/');
-    return JSON.parse(atob(base64)) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-function claimsToIdentity(claims: Record<string, unknown>): Identity | null {
-  const id = Number(claims['crmuser_id'] ?? claims['id'] ?? 0);
-  if (!id) return null;
-  const roles = Array.isArray(claims['roles']) ? (claims['roles'] as unknown[]).map(String) : [];
-  const scopeRaw = claims['scope'];
-  const scope: Scope = scopeRaw === 'affiliate' || scopeRaw === 'internal' ? scopeRaw
-    : roles.includes('manager-affilie') ? 'affiliate'
-    : roles.includes('manager-interne') ? 'internal' : 'all';
-  return {
-    id,
-    name: String(claims['name'] ?? claims['user_name'] ?? `User ${id}`),
-    role: String(claims['role'] ?? 'commercial'),
-    canPay: claims['canPay'] === true || roles.includes('DAF'),
-    scope,
-  };
-}
+const TOKEN_KEY       = 'commercial_token';
+const IMPERSONATE_KEY = 'impersonate_token';
 
 export function useAuth() {
   const [token, setToken] = useState<string>(() => {
     const stored = localStorage.getItem(TOKEN_KEY);
-    if (DEV_AUTH_ENABLED && DEV_IDENTITIES.length > 0) {
-      // Mode dev/démo : on n'utilise QUE des tokens dev (suffixe .dev). Un token SSO
-      // périmé en localStorage ne décode pas en identité (→ page blanche) : on l'ignore
-      // et on repart sur l'identité dev par défaut.
+    if (DEV_AUTH_ENABLED) {
+      // LOCAL uniquement : base = un token .dev admin (permet d'impersonner). Un token
+      // périmé qui ne serait pas .dev est ignoré.
       if (stored && stored.endsWith('.dev')) return stored;
-      const devToken = DEV_IDENTITIES[0].token;
-      localStorage.setItem(TOKEN_KEY, devToken);
-      return devToken;
+      const admin = DEV_IDENTITIES[0].token;
+      localStorage.setItem(TOKEN_KEY, admin);
+      return admin;
     }
-    if (stored) return stored;
-    return '';
+    return stored ?? '';   // SSO : access token minté par le flow OAuth (ensureAuth)
   });
 
-  // Dev : identité décodée du token (synchrone). SSO : le token Fees ne porte pas
-  // crmuser_id/role en clair → on la résout via le backend (/api/me).
-  const [identity, setIdentity] = useState<Identity | null>(() =>
-    SSO_MODE || !token ? null : claimsToIdentity(decodeJwtClaims(token) ?? {}),
-  );
+  const [impersonate, setImpersonateState] = useState<string | null>(() => localStorage.getItem(IMPERSONATE_KEY));
+  const [identity, setIdentity] = useState<Identity | null>(null);
 
+  // Identité EFFECTIVE résolue par le backend : /api/me applique l'impersonation (header
+  // X-Impersonate, posé par authHeaders) et renvoie `canImpersonate`. Vaut pour dev ET SSO.
   useEffect(() => {
-    if (!SSO_MODE) {
-      setIdentity(token ? claimsToIdentity(decodeJwtClaims(token) ?? {}) : null);
-      return;
-    }
     if (!token) { setIdentity(null); return; }
     let alive = true;
     apiFetch(`${API_ORIGIN}/api/me`, { headers: authHeaders() })
       .then(r => (r.ok ? r.json() : null))
-      .then((d: Identity | null) => { if (alive) setIdentity(d && d.id ? { id: d.id, name: d.name, role: d.role, canPay: !!d.canPay, scope: d.scope ?? 'all' } : null); })
+      .then((d: (Identity & { id: number }) | null) => {
+        if (!alive) return;
+        setIdentity(d && d.id ? {
+          id: d.id, name: d.name, role: d.role,
+          canPay: !!d.canPay, scope: d.scope ?? 'all', canImpersonate: !!d.canImpersonate,
+        } : null);
+      })
       .catch(() => { if (alive) setIdentity(null); });
     return () => { alive = false; };
-  }, [token]);
+  }, [token, impersonate]);
 
   function login(t: string) {
     localStorage.setItem(TOKEN_KEY, t);
@@ -79,8 +53,18 @@ export function useAuth() {
 
   function logout() {
     localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(IMPERSONATE_KEY);
+    setImpersonateState(null);
     setToken('');
   }
 
-  return { token, identity, login, logout };
+  // Incarne une autre identité (token .dev) ou revient à soi (null). N'a d'effet réel que
+  // si le backend l'autorise (vrai admin + DEV_IMPERSONATION) — sinon le header est ignoré.
+  function impersonateAs(t: string | null) {
+    if (t) localStorage.setItem(IMPERSONATE_KEY, t);
+    else localStorage.removeItem(IMPERSONATE_KEY);
+    setImpersonateState(t);
+  }
+
+  return { token, identity, login, logout, impersonateAs, impersonating: impersonate };
 }
