@@ -1,5 +1,5 @@
 import { useRef, useMemo, useState } from 'react';
-import { useParams, useNavigate, Navigate } from 'react-router-dom';
+import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
 import type { Statement, StatementStatus } from '../api/statements';
@@ -56,6 +56,9 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   // figé au dépôt facture sinon live billing) → cohérent avec la vue admin et fiable
   // même si la requête billing n'a pas (encore) abouti. Repli sur le live, défaut assujetti.
   const vat = statement?.vatEligible ?? billing?.vat_eligible ?? true;
+
+  // Coordonnées bancaires complètes (IBAN + BIC) requises pour accepter → paiement SEPA.
+  const bankOk = !!billing?.has_iban && !!billing?.bic;
 
   const { data: enriched = [], isLoading: enrichLoading } = useQuery<EnrichedItem[]>({
     queryKey:  isCurrent ? ['commercial-current-enrich', token] : ['commercial-statement-enrich', statementId],
@@ -570,6 +573,16 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {/* Accept / refuse actions (commercial) */}
             {isValidated && (
               <div className="space-y-3">
+                {!bankOk && (
+                  <div className="flex items-start gap-2 px-4 py-3 rounded-xl bg-amber-50 text-amber-800 text-sm ring-1 ring-amber-200">
+                    <span className="shrink-0">⚠️</span>
+                    <span>
+                      Renseignez votre <strong>IBAN</strong> et votre <strong>BIC/SWIFT</strong> dans{' '}
+                      <Link to="/facturation" className="underline font-medium hover:text-amber-900">Facturation</Link>{' '}
+                      avant de pouvoir accepter ce relevé (indispensable au virement de votre commission).
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between">
                   <div className="text-xs text-gray-400">
                     {statement.invoicePath
@@ -588,8 +601,8 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                     )}
                     <button
                       onClick={() => validateMutation.mutate()}
-                      disabled={validateMutation.isPending || !statement.invoicePath}
-                      title={!statement.invoicePath ? 'Une facture conforme doit être déposée au préalable' : undefined}
+                      disabled={validateMutation.isPending || !statement.invoicePath || !bankOk}
+                      title={!statement.invoicePath ? 'Une facture conforme doit être déposée au préalable' : !bankOk ? 'Renseignez votre IBAN et BIC/SWIFT dans Facturation' : undefined}
                       className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700 text-white"
                     >
                       {validateMutation.isPending ? '…' : 'Accepter le relevé'}
