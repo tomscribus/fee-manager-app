@@ -167,6 +167,7 @@ function RuleSetSection({ ruleSet, rules, isDropTarget, onToggle, onNavigate, on
   onDuplicate: (r: Rule) => void;
   onAdd: () => void;
 }) {
+  const [open, setOpen] = useState(false);   // groupes fermés par défaut
   return (
     <div className={`mb-5 rounded-2xl border transition-all duration-200 overflow-hidden ${
       isDropTarget
@@ -178,7 +179,8 @@ function RuleSetSection({ ruleSet, rules, isDropTarget, onToggle, onNavigate, on
       <div className={`px-5 py-3.5 flex items-center justify-between transition-colors duration-200 border-b ${
         isDropTarget ? 'bg-blue-50 border-blue-100' : 'bg-gray-50/80 border-gray-100'
       }`}>
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 cursor-pointer select-none min-w-0" onClick={() => setOpen(o => !o)}>
+          <span className={`text-gray-300 text-[11px] shrink-0 transition-transform duration-200 ${open ? 'rotate-90' : ''}`}>▶</span>
           <span className={`w-2 h-2 rounded-full transition-colors duration-200 ${
             ruleSet.enabled ? (isDropTarget ? 'bg-blue-400' : 'bg-blue-300') : 'bg-gray-300'
           }`} />
@@ -209,7 +211,8 @@ function RuleSetSection({ ruleSet, rules, isDropTarget, onToggle, onNavigate, on
         </button>
       </div>
 
-      {/* Rules */}
+      {/* Rules (repliable ; déplié auto si cible d'un drag) */}
+      {(open || isDropTarget) && (
       <div className={`p-3 transition-colors duration-200 ${isDropTarget ? 'bg-blue-50/20' : 'bg-white'}`}>
         {rules.length === 0 ? (
           <EmptySetDropZone setId={ruleSet.id} isOver={isDropTarget} />
@@ -230,6 +233,7 @@ function RuleSetSection({ ruleSet, rules, isDropTarget, onToggle, onNavigate, on
           </SortableContext>
         )}
       </div>
+      )}
     </div>
   );
 }
