@@ -386,7 +386,7 @@ export function ConclusionForm({ conclusion, onChange, dataSourceId }: Props) {
         {TABS.map(tab => (
           <button
             key={tab.kind}
-            onClick={() => onChange({ params: DEFAULTS[tab.kind] })}
+            onClick={() => onChange({ params: DEFAULTS[tab.kind], ...(tab.kind !== ConclusionType.Modifier && conclusion.aggregate ? { aggregate: conclusion.aggregate } : {}) })}
             className={`py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${
               kind === tab.kind
                 ? 'border-blue-500 text-blue-600'
@@ -431,6 +431,26 @@ export function ConclusionForm({ conclusion, onChange, dataSourceId }: Props) {
             params={conclusion.params as Extract<Conclusion['params'], { kind: ConclusionType.Modifier }>}
             onChange={params => onChange({ ...conclusion, params })}
           />
+        )}
+
+        {/* Agrégation par ligne (conclusions productrices seulement) */}
+        {kind !== ConclusionType.Modifier && (
+          <div className="mt-2 pt-4 border-t border-gray-100">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={conclusion.aggregate === 'sum'}
+                onChange={e => onChange({ ...conclusion, aggregate: e.target.checked ? 'sum' : undefined })}
+                className="mt-0.5"
+              />
+              <span className="text-sm text-gray-700">
+                Appliquer à <b>chaque ligne</b> qui remplit les conditions et <b>sommer</b>
+                <span className="block text-xs text-gray-400 mt-0.5">
+                  Ex. « 150 × quantité » par ligne split → Σ sur toutes les lignes split. Nécessite ≥1 condition sur un champ <code>lines.*</code> (sinon calcul sur une seule ligne).
+                </span>
+              </span>
+            </label>
+          </div>
         )}
 
         {/* Preview */}

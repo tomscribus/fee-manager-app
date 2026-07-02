@@ -40,6 +40,8 @@ export type Conclusion = {
     | { kind: ConclusionType.Formula;  base: FormulaTerm; multipliers: FormulaTerm[]; additions: FormulaTerm[] }
     | { kind: ConclusionType.Range;    field: string; brackets: RangeBracket[] }
     | { kind: ConclusionType.Modifier; operation: 'multiply' | 'add' | 'subtract'; value: number };
+  // 'sum' = applique la conclusion à chaque ligne remplissant les conditions-ligne et somme.
+  aggregate?: 'sum';
 };
 
 export type RuleSet = {
