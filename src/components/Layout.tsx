@@ -17,7 +17,7 @@ const adminNav = (canPay: boolean): NavSection[] => [
   ]},
   { label: 'Configuration', items: [
     { to: '/rule-sets',    label: 'Groupes de règles',  icon: '📦', end: true },
-    { to: '/',             label: 'Règles',             icon: '⚡', end: true },
+    { to: '/rules',        label: 'Règles',             icon: '⚡', end: true },
     { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
   ]},
 ];

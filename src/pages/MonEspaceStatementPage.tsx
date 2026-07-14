@@ -573,6 +573,19 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {/* Accept / refuse actions (commercial) */}
             {isValidated && (
               <div className="space-y-3">
+                {!statement.invoicePath && (
+                  <div className="flex items-start gap-2 px-4 py-3 rounded-xl bg-blue-50 text-blue-900 text-sm ring-1 ring-blue-200">
+                    <span className="shrink-0">🧾</span>
+                    <div className="space-y-1">
+                      <p><strong>Vérifiez vos informations de facturation avant de déposer votre facture</strong> — elles déterminent votre paiement et sont <strong>figées au dépôt</strong>.</p>
+                      <p className="text-xs text-blue-800">
+                        Statut TVA actuel : <strong>{vat ? 'Assujetti — payé en TTC (HT + 20 %)' : 'Franchise 293 B — payé en HT seul'}</strong>.
+                        Si ce n'est pas correct, corrigez-le dans{' '}
+                        <Link to="/facturation" className="underline font-medium hover:text-blue-950">Facturation</Link>{' '}avant le dépôt.
+                      </p>
+                    </div>
+                  </div>
+                )}
                 {!bankOk && (
                   <div className="flex items-start gap-2 px-4 py-3 rounded-xl bg-amber-50 text-amber-800 text-sm ring-1 ring-amber-200">
                     <span className="shrink-0">⚠️</span>
