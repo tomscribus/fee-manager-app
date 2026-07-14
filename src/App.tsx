@@ -49,7 +49,7 @@ export default function App() {
           {/* Admin-only routes */}
           {identity.role === 'admin' && (
             <>
-              <Route path="/"               element={<RulesListPage />} />
+              <Route path="/rules"          element={<RulesListPage />} />
               <Route path="/rules/:id"      element={<RuleFormPage />} />
               <Route path="/rule-sets"      element={<RuleSetsPage />} />
               <Route path="/commissions"    element={<CommissionsPage />} />
