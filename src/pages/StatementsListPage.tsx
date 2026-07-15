@@ -22,12 +22,14 @@ import { FacetedFilter, type FacetOption } from '../components/FacetedFilter';
 const STATUS_META: Record<StatementStatus, { label: string; dot: string; pill: string; active: string }> = {
   generated: { label: 'À valider', dot: 'bg-gray-400',    pill: 'text-gray-500 bg-gray-100',        active: 'bg-gray-200 text-gray-700 ring-1 ring-gray-400/60' },
   validated: { label: 'Validé',    dot: 'bg-amber-400',   pill: 'text-amber-700 bg-amber-50',       active: 'bg-amber-100 text-amber-700 ring-1 ring-amber-400/60' },
-  contested: { label: 'Refusé',    dot: 'bg-red-400',     pill: 'text-red-600 bg-red-50',           active: 'bg-red-100 text-red-700 ring-1 ring-red-400/60' },
+  contested: { label: 'Contesté',  dot: 'bg-red-400',     pill: 'text-red-600 bg-red-50',           active: 'bg-red-100 text-red-700 ring-1 ring-red-400/60' },
   accepted:  { label: 'Accepté',   dot: 'bg-blue-400',    pill: 'text-blue-600 bg-blue-50',         active: 'bg-blue-100 text-blue-700 ring-1 ring-blue-400/60' },
+  approved:  { label: 'Approuvé',  dot: 'bg-indigo-400',  pill: 'text-indigo-600 bg-indigo-50',     active: 'bg-indigo-100 text-indigo-700 ring-1 ring-indigo-400/60' },
+  paying:    { label: 'Envoyé banque', dot: 'bg-purple-400', pill: 'text-purple-600 bg-purple-50',  active: 'bg-purple-100 text-purple-700 ring-1 ring-purple-400/60' },
   paid:      { label: 'Payé',      dot: 'bg-emerald-400', pill: 'text-emerald-700 bg-emerald-50',   active: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-400/60' },
 };
 
-const ALL_STATUSES: StatementStatus[] = ['generated', 'validated', 'contested', 'accepted', 'paid'];
+const ALL_STATUSES: StatementStatus[] = ['generated', 'validated', 'contested', 'accepted', 'approved', 'paying', 'paid'];
 
 function fmt(n: number) {
   return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -273,10 +275,21 @@ const columns = [
     header: 'Statut',
     cell: info => {
       const m = STATUS_META[info.getValue()];
+      // Facture recalée par l'OCR, en attente de déblocage DAF (pas encore de facture officielle).
+      const pendingInvoice = !info.row.original.invoicePath && !!info.row.original.pendingInvoicePath;
+      // Approuvé DAF AVEC facture déposée → prêt à payer (le statut brut reste 'approved').
+      const readyToPay = info.getValue() === 'approved' && !!info.row.original.invoicePath;
       return (
-        <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${m.pill}`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
-          {m.label}
+        <span className="inline-flex items-center gap-1.5">
+          <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${m.pill}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
+            {readyToPay ? 'Prêt à payer' : m.label}
+          </span>
+          {pendingInvoice && (
+            <span className="inline-flex items-center text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-amber-700" title="Facture recalée par le contrôle automatique — à débloquer par le DAF">
+              ⚠️ facture à contrôler
+            </span>
+          )}
         </span>
       );
     },
