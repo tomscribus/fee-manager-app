@@ -20,7 +20,7 @@ export function PaymentsPage() {
 
   const toExport   = data?.toExport ?? [];
   const sending    = data?.sending ?? [];
-  const payable    = toExport.filter(r => r.has_iban);
+  const payable    = toExport.filter(r => r.has_iban && r.has_invoice);   // IBAN + facture définitive requis
   const selTotal   = toExport.filter(r => selected.has(r.id)).reduce((s, r) => s + r.amount, 0);
   const configured = data?.company.configured ?? false;
 
@@ -74,7 +74,7 @@ export function PaymentsPage() {
       <header className="mb-6">
         <h1 className="text-xl font-bold text-gray-800">Paiements</h1>
         <p className="text-sm text-gray-500 mt-1">
-          1) Sélectionnez les relevés acceptés → <b>Générer le fichier SEPA</b> (ils passent en « Envoyé à la banque »). 2) Déposez le fichier sur le portail bancaire. 3) Une fois le virement exécuté → <b>Confirmer le paiement</b>.
+          Relevés <b>approuvés</b> (2e contrôle DAF fait, facture définitive déposée). 1) Sélectionnez → <b>Générer le fichier SEPA</b> (ils passent en « Envoyé à la banque »). 2) Déposez le fichier sur le portail bancaire. 3) Une fois le virement exécuté → <b>Confirmer le paiement</b>.
         </p>
       </header>
 
@@ -100,14 +100,14 @@ export function PaymentsPage() {
           <tbody className="divide-y divide-gray-100">
             {toExport.map(r => (
               <tr key={r.id} className={`hover:bg-gray-50 ${!r.has_iban ? 'opacity-60' : ''}`}>
-                <td className="px-3 py-3 text-center"><input type="checkbox" disabled={!r.has_iban} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
+                <td className="px-3 py-3 text-center"><input type="checkbox" disabled={!r.has_iban || !r.has_invoice} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
                 <td className="px-4 py-3 text-gray-500 tabular-nums">#{String(r.id).padStart(4, '0')}</td>
-                <td className="px-4 py-3 font-medium text-gray-800">{r.commercial_name}</td>
+                <td className="px-4 py-3 font-medium text-gray-800">{r.commercial_name}{!r.has_invoice && <span className="ml-2 text-[10px] font-medium text-amber-600">facture en attente</span>}</td>
                 <td className="px-4 py-3 font-mono text-xs">{r.has_iban ? <span className="text-gray-600">•••• {r.iban_last4}</span> : <span className="text-red-500">IBAN manquant</span>}</td>
                 <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-800">{fmt(r.amount)}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span></td>
               </tr>
             ))}
-            {toExport.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">Aucun relevé accepté à exporter.</td></tr>}
+            {toExport.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">Aucun relevé approuvé à exporter.</td></tr>}
           </tbody>
         </table>
       </div>

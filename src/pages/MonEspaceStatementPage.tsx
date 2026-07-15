@@ -11,7 +11,9 @@ const STATUS_LABELS: Record<StatementStatus, string> = {
   generated: 'À valider',
   validated: 'À accepter',
   contested: 'Refusé',
-  accepted:  'Accepté',
+  accepted:  'Accepté (contrôle DAF)',
+  approved:  'Facture à déposer',
+  paying:    'En paiement',
   paid:      'Payé',
 };
 
@@ -20,6 +22,8 @@ const STATUS_COLORS: Record<StatementStatus, string> = {
   validated: 'bg-amber-50 text-amber-700',
   contested: 'bg-red-50 text-red-600',
   accepted:  'bg-blue-50 text-blue-600',
+  approved:  'bg-indigo-50 text-indigo-600',
+  paying:    'bg-purple-50 text-purple-600',
   paid:      'bg-green-50 text-green-700',
 };
 
@@ -137,6 +141,8 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   });
 
   const isValidated = statement?.status === 'validated';
+  const isAccepted  = statement?.status === 'accepted';   // accepté, en attente du 2e contrôle DAF
+  const isApproved  = statement?.status === 'approved';   // validé DAF → dépôt de la facture définitive
   const isContested = statement?.status === 'contested';
 
   // Note de commission (PDF) : document d'aide à l'édition de la facture — le
@@ -364,6 +370,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                         e?.quoteDate ? fmtDate(e.quoteDate) : '',
                         item.installDate ? `Pose ${fmtDate(item.installDate)}` : '',
                       ].filter(Boolean).join(' · ');
+                      // Identifiants CRM (devis, projet, contact) + catégorie d'activité.
+                      const ids = [
+                        item.dealProjectId != null ? `Devis #${item.dealProjectId}` : null,
+                        item.crmProjectId  != null ? `Projet #${item.crmProjectId}` : null,
+                        item.contactId     != null ? `Contact #${item.contactId}` : null,
+                        item.categories && item.categories.length ? item.categories.join(', ') : null,
+                      ].filter(Boolean).join('  ·  ');
                       return [
                         <tr
                           key={item.id}
@@ -383,6 +396,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                           <td className="px-5 py-3.5 align-top">
                             <div className="text-gray-700">{item.label}</div>
                             {meta && <div className="text-xs text-gray-400 mt-0.5">{meta}</div>}
+                            {ids && <div className="text-[11px] text-gray-300 mt-0.5 tabular-nums">{ids}</div>}
                           </td>
                           <td className="px-5 py-3.5 text-right align-top">
                             <div className="tabular-nums font-semibold text-gray-800">
@@ -488,13 +502,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
               )}
             </div>
 
-            {/* Invoice upload — available once admin has validated */}
-            {isValidated && (
+            {/* Dépôt de la facture DÉFINITIVE — seulement après le 2e contrôle du DAF ('approved') */}
+            {isApproved && (
               <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5 space-y-4">
-                <h2 className="text-sm font-semibold text-gray-700">Uploader votre facture</h2>
+                <h2 className="text-sm font-semibold text-gray-700">Déposer votre facture définitive</h2>
 
                 <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 text-xs text-blue-800 leading-relaxed">
-                  <span className="font-semibold">Pour accepter ce relevé :</span> 1) éditez votre facture en y reportant exactement les lignes et montants du relevé (bouton <span className="font-medium">« Appel à facture »</span> en haut) ; 2) déposez-la ci-dessous. La facture est contrôlée automatiquement, ligne par ligne, avant acceptation.
+                  Votre relevé a été <span className="font-semibold">validé par le DAF</span> : vous pouvez maintenant émettre et déposer votre facture <span className="font-semibold">définitive</span>. Éditez-la en reportant exactement les lignes et montants du relevé (bouton <span className="font-medium">« Appel à facture »</span> en haut) ; elle est contrôlée automatiquement, ligne par ligne.
                 </div>
 
                 {statement.invoicePath ? (
@@ -570,6 +584,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
               </div>
             )}
 
+            {/* Accepté : en attente du 2e contrôle DAF (rien à faire pour le commercial) */}
+            {isAccepted && (
+              <div className="rounded-2xl bg-blue-50 border border-blue-100 px-5 py-4 text-sm text-blue-800">
+                ✅ Relevé accepté. En attente du <strong>contrôle du DAF</strong> — vous pourrez ensuite déposer votre facture définitive.
+              </div>
+            )}
+
             {/* Accept / refuse actions (commercial) */}
             {isValidated && (
               <div className="space-y-3">
@@ -598,9 +619,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 )}
                 <div className="flex items-center justify-between">
                   <div className="text-xs text-gray-400">
-                    {statement.invoicePath
-                      ? 'En acceptant, vous confirmez votre accord sur ce relevé.'
-                      : 'Déposez d\'abord votre facture conforme pour pouvoir accepter le relevé.'}
+                    En acceptant, vous confirmez votre accord sur ce relevé. Le DAF le contrôlera, puis vous déposerez votre facture définitive.
                   </div>
                   <div className="flex items-center gap-3">
                     {!refusing && (
@@ -614,8 +633,8 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                     )}
                     <button
                       onClick={() => validateMutation.mutate()}
-                      disabled={validateMutation.isPending || !statement.invoicePath || !bankOk}
-                      title={!statement.invoicePath ? 'Une facture conforme doit être déposée au préalable' : !bankOk ? 'Renseignez votre IBAN et BIC/SWIFT dans Facturation' : undefined}
+                      disabled={validateMutation.isPending || !bankOk}
+                      title={!bankOk ? 'Renseignez votre IBAN et BIC/SWIFT dans Facturation' : undefined}
                       className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700 text-white"
                     >
                       {validateMutation.isPending ? '…' : 'Accepter le relevé'}

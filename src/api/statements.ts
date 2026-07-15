@@ -1,11 +1,12 @@
-export type StatementStatus = 'generated' | 'validated' | 'contested' | 'accepted' | 'paid';
+export type StatementStatus = 'generated' | 'validated' | 'contested' | 'accepted' | 'approved' | 'paying' | 'paid';
 
 export type FeeItem = {
   id: number;
   statementId: number;
   type: 'rule_commission' | 'manual';
   label: string;
-  dealProjectId: number | null;
+  dealProjectId: number | null;   // id du DEVIS (id_prestation)
+  crmProjectId: number | null;    // id du PROJET CRM
   dealName: string | null;
   amount: number;
   computedAmount: number | null;     // montant moteur d'origine (avant ajustement admin)
@@ -35,7 +36,14 @@ export type Statement = {
   commercialName: string;
   status: StatementStatus;
   disputeComment: string | null;
+  // Origine du refus quand status='contested' : pilote la revalidation (commercial → validated,
+  // daf → accepted). Null hors contested.
+  contestedBy?: 'commercial' | 'daf' | null;
   invoicePath: string | null;
+  // Facture DÉPOSÉE mais recalée par l'OCR, garée en attente de contrôle MANUEL par le DAF
+  // (bypass OCR). `pendingOcr` = le diff (pourquoi ça n'a pas matché), affiché au DAF.
+  pendingInvoicePath?: string | null;
+  pendingOcr?: OcrResult | null;
   // Statut TVA EFFECTIF du payé (figé au dépôt facture, sinon live billing). Pilote
   // l'affichage TTC vs HT (un non-assujetti 293B est payé en HT). Défaut = assujetti.
   vatEligible?: boolean;
@@ -51,7 +59,7 @@ export type Statement = {
 };
 
 import { apiFetch, authHeaders, API_ORIGIN } from './http';
-import type { EstimateLineItem } from './commercial';
+import type { EstimateLineItem, OcrResult } from './commercial';
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(`${API_ORIGIN}/api/statements${path}`, {
@@ -91,11 +99,22 @@ export const statementsApi = {
     req(`/${id}/enrich`),
 
   // Récupère la facture déposée (fichier) → object URL à ouvrir dans un onglet.
-  invoiceUrl: async (id: number): Promise<string> => {
-    const res = await apiFetch(`${API_ORIGIN}/api/statements/${id}/invoice`, { headers: authHeaders() });
+  // opts.pending : sert le fichier RECALÉ en attente de contrôle DAF (au lieu de l'officiel).
+  invoiceUrl: async (id: number, opts?: { pending?: boolean }): Promise<string> => {
+    const q = opts?.pending ? '?pending=1' : '';
+    const res = await apiFetch(`${API_ORIGIN}/api/statements/${id}/invoice${q}`, { headers: authHeaders() });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return URL.createObjectURL(await res.blob());
   },
+
+  // DAF débloque une facture recalée par l'OCR (bypass) : promeut le fichier garé en facture
+  // officielle. Motif obligatoire (tracé en audit). Réservé au DAF (canPay) côté back.
+  forceValidateInvoice: (id: number, reason: string): Promise<Statement> =>
+    req(`/${id}/invoice/force-validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    }),
 
   // Lignes des devis (postes produits) par project_id, depuis le CRM.
   estimateItems: (id: number): Promise<Record<string, EstimateLineItem[]>> =>
@@ -115,6 +134,21 @@ export const statementsApi = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
+    }),
+
+  // Manager revalide un relevé contesté → route selon l'origine (commercial → validated,
+  // daf → accepted). Remplace l'ancien updateStatus('validated') pour un contesté.
+  revalidate: (id: number): Promise<Statement> =>
+    req(`/${id}/revalidate`, { method: 'PATCH' }),
+
+  // DAF, 2e contrôle : valide (accepted → approved) ou refuse (→ contested[daf]).
+  approve: (id: number): Promise<Statement> =>
+    req(`/${id}/approve`, { method: 'PATCH' }),
+  dafRefuse: (id: number, comment: string): Promise<Statement> =>
+    req(`/${id}/daf-refuse`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment }),
     }),
 
   addFeeItem: (id: number, label: string, amount: number): Promise<FeeItem> =>
