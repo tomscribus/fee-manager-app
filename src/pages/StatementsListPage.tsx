@@ -1,7 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import type { Scope } from '../hooks/useAuth';
 import {
   useReactTable,
   getCoreRowModel,
@@ -37,7 +36,7 @@ function fmt(n: number) {
 
 // Admin: génère le relevé d'une personne (ou de toutes). role/feed déduits de
 // id_affiliate (>0 = affilié → feed id_affiliate ; sinon commercial → feed crmuser_id).
-function GenerateMenu({ scope }: { scope: Scope }) {
+function GenerateMenu() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -62,10 +61,9 @@ function GenerateMenu({ scope }: { scope: Scope }) {
     queryFn: async () => (await getCommerciaux()).data,
     enabled: open,
   });
-  // Périmètre du manager : on n'affiche/génère que sa population (affilié/interne).
-  const people = scope === 'all'
-    ? peopleRaw
-    : peopleRaw.filter(u => scope === 'affiliate' ? u.id_affiliate > 0 : u.id_affiliate === 0);
+  // Le PÉRIMÈTRE est appliqué CÔTÉ SERVEUR (/api/commerciaux ne renvoie déjà que les
+  // crmusers gérés par ce manager). Ici on ne fait plus aucun filtre de scope.
+  const people = peopleRaw;
 
   // On retire les MEMBRES d'agence : leur feed est vide (couverts par l'agence) → générer
   // pour eux ne produit jamais de relevé. On garde les agences et les indépendants.
@@ -326,7 +324,7 @@ const columns = [
 
 const PAGE_SIZE = 15;
 
-export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
+export function StatementsListPage() {
   const navigate = useNavigate();
 
   const [search,           setSearch]           = useState('');
@@ -440,7 +438,7 @@ export function StatementsListPage({ scope = 'all' }: { scope?: Scope }) {
           )}
 
           <div className="flex-1" />
-          <GenerateMenu scope={scope} />
+          <GenerateMenu />
         </div>
 
         {/* Summary */}

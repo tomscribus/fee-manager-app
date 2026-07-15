@@ -2,9 +2,10 @@ import { useState, useEffect } from 'react';
 import { DEV_IDENTITIES, DEV_AUTH_ENABLED } from '../dev-identities';
 import { apiFetch, authHeaders, API_ORIGIN } from '../api/http';
 
-export type Scope = 'all' | 'affiliate' | 'internal';
+export type Scope = 'all' | 'managed' | 'affiliate' | 'internal';
 export type Identity = {
   id: number; name: string; role: string; canPay: boolean; scope: Scope;
+  managedCrmusers?: number[];   // scope 'managed' : crmusers gérés (info, le back fait déjà le filtrage)
   canImpersonate: boolean;   // vrai admin + DEV_IMPERSONATION (ou local) → bannière d'impersonation
 };
 
@@ -39,7 +40,9 @@ export function useAuth() {
         if (!alive) return;
         setIdentity(d && d.id ? {
           id: d.id, name: d.name, role: d.role,
-          canPay: !!d.canPay, scope: d.scope ?? 'all', canImpersonate: !!d.canImpersonate,
+          canPay: !!d.canPay, scope: d.scope ?? 'all',
+          managedCrmusers: Array.isArray(d.managedCrmusers) ? d.managedCrmusers : undefined,
+          canImpersonate: !!d.canImpersonate,
         } : null);
       })
       .catch(() => { if (alive) setIdentity(null); });
