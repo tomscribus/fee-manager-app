@@ -21,20 +21,21 @@ export function devTokenFor(crmuserId: number, name?: string): string {
   return makeDevJwt({ role: 'commercial', crmuser_id: crmuserId, name: name ?? `crmuser ${crmuserId}` });
 }
 
+// Incarne un MANAGER donné avec SON périmètre (scope 'managed' + ses crmusers gérés) →
+// l'admin superviseur voit exactement la vue de ce manager. claimsToIdentity lit ces claims.
+export function managerToken(m: { id_crmuser: number; user_name?: string; managed_crmusers: number[] }): string {
+  return makeDevJwt({
+    crmuser_id: m.id_crmuser, name: m.user_name ?? `Manager ${m.id_crmuser}`,
+    role: 'admin', scope: 'managed', roles: ['manager'], managed_crmusers: m.managed_crmusers,
+  });
+}
+
 export const DEV_IDENTITIES: DevIdentity[] = [
   {
     // canPay → l'admin de dev a aussi le rôle DAF (accès Paiements) en local/démo.
+    // Base de l'auto-login dev + « Moi » de la bannière. Les managers réels viennent
+    // de /ref/managers (section « managers » de la bannière), plus d'identités figées.
     label: 'Admin',
     token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin', canPay: true, scope: 'all' }),
-  },
-  {
-    // Manager affilié : ne voit/génère/valide que les relevés affiliés.
-    label: 'Manager affilié',
-    token: makeDevJwt({ id: 1, name: 'Manager Affilié', role: 'admin', scope: 'affiliate' }),
-  },
-  {
-    // Manager interne : ne voit/génère/valide que les relevés internes.
-    label: 'Manager interne',
-    token: makeDevJwt({ id: 1, name: 'Manager Interne', role: 'admin', scope: 'internal' }),
   },
 ];

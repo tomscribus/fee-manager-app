@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
-import { DEV_IDENTITIES, devTokenFor } from '../dev-identities';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { DEV_IDENTITIES, devTokenFor, managerToken } from '../dev-identities';
+import { getManagers } from '../api/managers';
 
 interface Props {
   canImpersonate: boolean;          // n'affiche la bannière que si le backend l'autorise
@@ -13,6 +14,8 @@ export function DevBanner({ canImpersonate, impersonating, onImpersonate }: Prop
   const navigate    = useNavigate();
   const queryClient = useQueryClient();
   const [id, setId] = useState('');
+  // Managers + leur périmètre (pour incarner un manager donné). Hook AVANT tout return.
+  const { data: managers = [] } = useQuery({ queryKey: ['managers'], queryFn: getManagers, enabled: canImpersonate });
 
   if (!canImpersonate) return null;
 
@@ -51,6 +54,26 @@ export function DevBanner({ canImpersonate, impersonating, onImpersonate }: Prop
           }`}
         >{label}</button>
       ))}
+
+      {managers.length > 0 && (
+        <>
+          <span className="w-px h-4 bg-gray-700 mx-1" />
+          <span className="text-gray-400">managers</span>
+          {managers.map(m => {
+            const token = managerToken(m);
+            return (
+              <button
+                key={m.id_crmuser}
+                onClick={() => apply(token)}
+                title={`gère ${m.managed_crmusers.length} crmuser(s)`}
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
+                  impersonating === token ? 'bg-blue-600 text-white' : 'text-gray-300 hover:bg-gray-700'
+                }`}
+              >👔 {m.user_name}</button>
+            );
+          })}
+        </>
+      )}
 
       <span className="w-px h-4 bg-gray-700 mx-1" />
 
