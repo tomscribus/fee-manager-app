@@ -522,7 +522,14 @@ export function StatementDetailPage() {
             {/* Fee items — organised by section */}
             <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 overflow-hidden mb-4">
               <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Lignes de commission</span>
+                <span className="flex items-baseline gap-2">
+                  <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Lignes de commission</span>
+                  {statement.items.length > 0 && (
+                    <span className="text-[11px] font-medium text-gray-400">
+                      <span className={`font-semibold ${statement.items.every(i => i.reviewed) ? 'text-emerald-600' : 'text-gray-500'}`}>{statement.items.filter(i => i.reviewed).length}</span>/{statement.items.length} vérifiées
+                    </span>
+                  )}
+                </span>
                 {canEdit && !showAddItem && (
                   <button
                     onClick={() => setShowAddItem(true)}
@@ -547,8 +554,9 @@ export function StatementDetailPage() {
                   {/* — Commissions par devis — */}
                   {dealGroups.length > 0 && (
                     <>
-                      <div className="px-5 py-2.5 bg-gray-50 border-b border-gray-100">
+                      <div className="px-5 py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
                         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Commissions par devis</span>
+                        <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">Vérifié</span>
                       </div>
                       <table className="w-full text-sm border-collapse">
                         <tbody>
