@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getPending, downloadSepa, redownloadSepa, markPaid, revertPaying, type SendingPayment } from '../api/payments';
 
@@ -20,7 +21,7 @@ export function PaymentsPage() {
 
   const toExport   = data?.toExport ?? [];
   const sending    = data?.sending ?? [];
-  const payable    = toExport.filter(r => r.has_iban && r.has_invoice);   // IBAN + facture définitive requis
+  const payable    = toExport.filter(r => r.has_iban && r.has_invoice && r.invoice_reviewed);   // IBAN + facture validée par le contrôle de gestion
   const selTotal   = toExport.filter(r => selected.has(r.id)).reduce((s, r) => s + r.amount, 0);
   const configured = data?.company.configured ?? false;
 
@@ -46,7 +47,7 @@ export function PaymentsPage() {
 
   const sepaMutation = useMutation({
     mutationFn: () => downloadSepa([...selected]),
-    onSuccess: () => { refresh(); setSelected(new Set()); setErr(null); setMsg('Fichier SEPA généré et téléchargé — déposez-le sur le portail de la banque. Les relevés sont passés en « Envoyé à la banque ».'); },
+    onSuccess: () => { refresh(); setSelected(new Set()); setErr(null); setMsg('Fichier SEPA généré et téléchargé — déposez-le sur le portail de la banque. Les relevés sont passés en « À mettre en paiement ».'); },
     onError: (e: Error) => { setMsg(null); setErr(e.message); },
   });
   const redownloadMutation = useMutation({
@@ -74,7 +75,7 @@ export function PaymentsPage() {
       <header className="mb-6">
         <h1 className="text-xl font-bold text-gray-800">Paiements</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Relevés <b>approuvés</b> (2e contrôle DAF fait, facture définitive déposée). 1) Sélectionnez → <b>Générer le fichier SEPA</b> (ils passent en « Envoyé à la banque »). 2) Déposez le fichier sur le portail bancaire. 3) Une fois le virement exécuté → <b>Confirmer le paiement</b>.
+          Relevés <b>approuvés</b> (contrôle de gestion effectué, facture définitive déposée). 1) Sélectionnez → <b>Générer le fichier SEPA</b> (ils passent en « À mettre en paiement »). 2) Déposez le fichier sur le portail bancaire. 3) Une fois le virement exécuté → <b>Confirmer le paiement</b>.
         </p>
       </header>
 
@@ -100,9 +101,12 @@ export function PaymentsPage() {
           <tbody className="divide-y divide-gray-100">
             {toExport.map(r => (
               <tr key={r.id} className={`hover:bg-gray-50 ${!r.has_iban ? 'opacity-60' : ''}`}>
-                <td className="px-3 py-3 text-center"><input type="checkbox" disabled={!r.has_iban || !r.has_invoice} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
+                <td className="px-3 py-3 text-center"><input type="checkbox" disabled={!r.has_iban || !r.has_invoice || !r.invoice_reviewed} checked={selected.has(r.id)} onChange={() => toggle(r.id)} /></td>
                 <td className="px-4 py-3 text-gray-500 tabular-nums">#{String(r.id).padStart(4, '0')}</td>
-                <td className="px-4 py-3 font-medium text-gray-800">{r.commercial_name}{!r.has_invoice && <span className="ml-2 text-[10px] font-medium text-amber-600">facture en attente</span>}</td>
+                <td className="px-4 py-3 font-medium text-gray-800">{r.commercial_name}
+                  {!r.has_invoice && <span className="ml-2 text-[10px] font-medium text-amber-600">facture en attente</span>}
+                  {r.has_invoice && !r.invoice_reviewed && <Link to={`/statements/${r.id}`} className="ml-2 text-[10px] font-medium text-blue-600 hover:underline">facture à valider →</Link>}
+                </td>
                 <td className="px-4 py-3 font-mono text-xs">{r.has_iban ? <span className="text-gray-600">•••• {r.iban_last4}</span> : <span className="text-red-500">IBAN manquant</span>}</td>
                 <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-800">{fmt(r.amount)}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span></td>
               </tr>
@@ -126,13 +130,13 @@ export function PaymentsPage() {
       {/* ── Section 2 : ENVOYÉ À LA BANQUE (paying) ── */}
       {batches.length > 0 && (
         <div className="mt-8">
-          <h2 className="text-sm font-semibold text-gray-700 mb-2">Envoyé à la banque — en attente de confirmation <span className="text-gray-400 font-normal">({sending.length})</span></h2>
+          <h2 className="text-sm font-semibold text-gray-700 mb-2">À mettre en paiement, puis confirmer <span className="text-gray-400 font-normal">({sending.length})</span></h2>
           <div className="space-y-4">
             {batches.map(batch => (
               <div key={batch.id} className="bg-white border border-blue-200 rounded-xl overflow-hidden">
                 <div className="flex items-center gap-3 px-4 py-3 bg-blue-50 border-b border-blue-100">
                   <span className="text-xs font-semibold text-blue-700">Lot {batch.id}</span>
-                  <span className="text-xs text-blue-500">envoyé le {fmtDate(batch.at)}</span>
+                  <span className="text-xs text-blue-500">généré le {fmtDate(batch.at)}</span>
                   <span className="text-xs text-blue-500">· {batch.rows.length} virement(s) · <b>{fmt(batch.total)}</b></span>
                 </div>
                 <table className="w-full text-sm">
@@ -152,13 +156,13 @@ export function PaymentsPage() {
                     onClick={() => redownloadMutation.mutate(batch.id)}
                     disabled={busy}
                     className="px-3 py-1.5 text-xs font-medium border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 disabled:opacity-50"
-                  >Re-télécharger le lot</button>
+                  >Re-télécharger le SEPA</button>
                   <button
                     onClick={() => revertMutation.mutate(batch.rows.map(r => r.id))}
                     disabled={busy}
                     className="px-3 py-1.5 text-xs font-medium border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50"
                     title="Si la banque a rejeté ce lot : renvoie les relevés en « À exporter »."
-                  >Annuler l'envoi</button>
+                  >Annuler l'export SEPA</button>
                   <div className="flex-1" />
                   <button
                     onClick={() => {

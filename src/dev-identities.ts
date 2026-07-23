@@ -26,16 +26,21 @@ export function devTokenFor(crmuserId: number, name?: string): string {
 export function managerToken(m: { id_crmuser: number; user_name?: string; managed_crmusers: number[] }): string {
   return makeDevJwt({
     crmuser_id: m.id_crmuser, name: m.user_name ?? `Manager ${m.id_crmuser}`,
-    role: 'admin', scope: 'managed', roles: ['manager'], managed_crmusers: m.managed_crmusers,
+    permissions: ['fees.statements.manage'], managed_crmusers: m.managed_crmusers,
   });
 }
 
 export const DEV_IDENTITIES: DevIdentity[] = [
   {
-    // canPay → l'admin de dev a aussi le rôle DAF (accès Paiements) en local/démo.
-    // Base de l'auto-login dev + « Moi » de la bannière. Les managers réels viennent
-    // de /ref/managers (section « managers » de la bannière), plus d'identités figées.
+    // Super-admin dev ('*' = toutes les permissions). Base de l'auto-login + « Moi ».
     label: 'Admin',
-    token: makeDevJwt({ id: 1, name: 'Admin Test', role: 'admin', canPay: true, scope: 'all' }),
+    token: makeDevJwt({ id: 1, name: 'Admin Test', permissions: ['*'] }),
   },
+  {
+    // DAF : gestion + 2e contrôle + paiements + audit (pas de config). Ownership global.
+    label: 'Contrôle gestion',
+    token: makeDevJwt({ id: 1, name: 'Contrôleur de gestion', permissions: ['fees.statements.manage', 'fees.control', 'fees.payments', 'fees.audit'] }),
+  },
+  // Pas de « Manager » générique : on incarne uniquement les managers NOMMÉS (liste
+  // dynamique dans DevBanner via getManagers), chacun avec son vrai périmètre.
 ];

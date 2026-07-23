@@ -4,6 +4,7 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
 import type { Statement, StatementStatus } from '../api/statements';
 import { getMyBilling } from '../api/billing';
+import { RefusalPanel, type RefusalPayload } from '../components/RefusalPanel';
 import { periodLabel, installRange } from '../lib/period';
 
 
@@ -11,7 +12,7 @@ const STATUS_LABELS: Record<StatementStatus, string> = {
   generated: 'À valider',
   validated: 'À accepter',
   contested: 'Refusé',
-  accepted:  'Accepté (contrôle DAF)',
+  accepted:  'Accepté (contrôle de gestion)',
   approved:  'Facture à déposer',
   paying:    'En paiement',
   paid:      'Payé',
@@ -61,8 +62,10 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
   // même si la requête billing n'a pas (encore) abouti. Repli sur le live, défaut assujetti.
   const vat = statement?.vatEligible ?? billing?.vat_eligible ?? true;
 
-  // Coordonnées bancaires complètes (IBAN + BIC) requises pour accepter → paiement SEPA.
-  const bankOk = !!billing?.has_iban && !!billing?.bic;
+  // IBAN requis pour accepter (virement SEPA). Le BIC n'est PAS obligatoire (IBAN-only).
+  const bankOk    = !!billing?.has_iban;
+  const entityOk  = !!billing?.billing_name && billing.billing_name.trim() !== '';   // entité juridique
+  const canAccept = bankOk && entityOk;
 
   const { data: enriched = [], isLoading: enrichLoading } = useQuery<EnrichedItem[]>({
     queryKey:  isCurrent ? ['commercial-current-enrich', token] : ['commercial-statement-enrich', statementId],
@@ -127,12 +130,10 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
 
   // Le commercial refuse son relevé VALIDÉ avec un motif → contesté (l'admin révise).
   const [refusing, setRefusing] = useState(false);
-  const [refuseComment, setRefuseComment] = useState('');
   const refuseMutation = useMutation({
-    mutationFn: () => commercialApi.refuse(token, statement!.id, refuseComment.trim()),
+    mutationFn: (payload: RefusalPayload) => commercialApi.refuse(token, statement!.id, payload),
     onSuccess:  () => {
       setRefusing(false);
-      setRefuseComment('');
       // Le endpoint refuse renvoie le relevé SANS ses lignes : on invalide pour
       // refetcher la version complète (avec items) plutôt que d'écraser le cache.
       queryClient.invalidateQueries({ queryKey: ['commercial-current', token] });
@@ -173,6 +174,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
       { text: 'N°', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'ID client', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'Nom client', fillColor: NAVY, color: '#fff', bold: true },
+      { text: 'N° devis', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'Désignation', fillColor: NAVY, color: '#fff', bold: true },
       { text: 'Commission HT', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' },
       ...(vat ? [{ text: 'Commission TTC', fillColor: NAVY, color: '#fff', bold: true, alignment: 'right' }] : []),
@@ -183,6 +185,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
         { text: String(i + 1), color: GREY },
         { text: r.item.contactId ? String(r.item.contactId) : '—', color: BLUE, bold: true },
         { text: r.enriched?.contactName || '—', bold: true, color: '#111827' },
+        { text: r.item.dealProjectId != null ? String(r.item.dealProjectId) : '—', bold: true, color: '#111827' },
         { stack: [{ text: r.item.label }, ...(hint ? [{ text: hint, color: GREY, fontSize: 8, margin: [0, 2, 0, 0] }] : [])] },
         { text: money(r.item.amount), alignment: 'right', noWrap: true },
         ...(vat ? [{ text: money(r.item.amount * 1.2), alignment: 'right', noWrap: true }] : []),
@@ -223,14 +226,14 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
         { text: '76 AVENUE DE MARSEILLE\n26000 VALENCE', color: '#374151', margin: [0, 2, 0, 0] },
         {
           table: { widths: ['*'], body: [[{
-            text: [{ text: 'Pour accepter ce relevé : ', bold: true }, { text: '1) éditez votre facture en y reportant exactement les lignes et montants ci-dessous ; 2) déposez-la dans votre espace en ligne. La facture est contrôlée automatiquement, ligne par ligne, avant acceptation.' }],
+            text: [{ text: 'Pour accepter ce relevé : ', bold: true }, { text: '1) éditez votre facture en y reportant exactement, pour chaque ligne, le N° de devis et le montant ci-dessous (ainsi que votre SIREN et n° de TVA) ; 2) déposez-la dans votre espace en ligne. La facture est contrôlée automatiquement, ligne par ligne, avant acceptation.' }],
             color: '#b91c1c', alignment: 'center', fontSize: 10,
           }]] },
           layout: { fillColor: () => '#fef2f2', hLineColor: () => '#fecaca', vLineColor: () => '#fecaca', hLineWidth: () => 1, vLineWidth: () => 1, paddingLeft: () => 14, paddingRight: () => 14, paddingTop: () => 10, paddingBottom: () => 10 },
           margin: [0, 22, 0, 22],
         },
         {
-          table: { headerRows: 1, widths: vat ? ['auto', 'auto', 'auto', '*', 'auto', 'auto'] : ['auto', 'auto', 'auto', '*', 'auto'], body },
+          table: { headerRows: 1, widths: vat ? ['auto', 'auto', 'auto', 'auto', '*', 'auto', 'auto'] : ['auto', 'auto', 'auto', 'auto', '*', 'auto'], body },
           layout: { hLineColor: () => '#eef0f3', vLineColor: () => '#eef0f3', hLineWidth: (i: number) => (i === 1 ? 0 : 0.8), vLineWidth: () => 0, paddingTop: () => 8, paddingBottom: () => 8, paddingLeft: () => 8, paddingRight: () => 8 },
         },
         {
@@ -293,7 +296,9 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 <p className="text-sm text-gray-400 mt-0.5">Créé le {fmtDate(statement.createdAt)}</p>
               </div>
               <div className="flex items-center gap-3">
-                {statement.items.length > 0 && (
+                {/* Appel à facture : uniquement à l'étape de DÉPÔT de la facture (approved),
+                    jamais à l'acceptation ni avant — le commercial ne facture pas encore. */}
+                {isApproved && statement.items.length > 0 && (
                   <button
                     onClick={printAppelFacture}
                     className="text-sm font-medium px-4 py-2 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
@@ -309,13 +314,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
 
             {isValidated && (
               <div className="bg-amber-50 border border-amber-100 rounded-xl px-4 py-3 text-sm text-amber-700">
-                Ce relevé a été validé par l'administration. Vérifiez les montants puis acceptez-le, ou refusez-le en indiquant un motif.
+                Ce relevé a été validé par votre manager. Vérifiez les montants puis acceptez-le, ou refusez-le en indiquant un motif.
               </div>
             )}
 
             {isContested && (
               <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-3 text-sm text-red-700">
-                <p className="font-medium">Vous avez refusé ce relevé. Il est en attente de révision par l'administration.</p>
+                <p className="font-medium">Vous avez refusé ce relevé. Il est en attente de révision par votre manager.</p>
                 {statement.disputeComment && (
                   <p className="mt-1 text-red-600">Motif transmis : « {statement.disputeComment} »</p>
                 )}
@@ -341,7 +346,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 ) : (
                   <>
                     <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">TVA</p>
-                    <p className="text-lg font-semibold text-gray-500 mt-2 leading-tight">Non applicable<span className="block text-xs font-normal text-gray-400">franchise art. 293 B</span></p>
+                    <p className="text-lg font-semibold text-gray-500 mt-2 leading-tight">Non applicable<span className="block text-xs font-normal text-gray-400">non assujetti à la TVA</span></p>
                   </>
                 )}
               </div>
@@ -419,7 +424,6 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                                 {/* Lignes du devis */}
                                 <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
                                   <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Lignes du devis</p>
-                                  <p className="text-[11px] text-gray-300 mb-2">à titre indicatif — sans correspondance ligne à ligne</p>
                                   {!row.estimateItems ? (
                                     <div className="space-y-1.5"><span className="block w-40 h-3 bg-gray-100 rounded animate-pulse" /><span className="block w-28 h-3 bg-gray-100 rounded animate-pulse" /></div>
                                   ) : row.estimateItems.length === 0 ? (
@@ -459,7 +463,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                                           <span>Montant initial calculé</span>
                                           <span className="tabular-nums line-through text-amber-400">{fmt(item.computedAmount ?? item.amount)}</span>
                                         </div>
-                                        <p className="text-xs text-amber-600 mt-1">✎ Ajusté par l'administration — {item.adjustmentComment}</p>
+                                        <p className="text-xs text-amber-600 mt-1">✎ Ajusté par le manager — {item.adjustmentComment}</p>
                                       </div>
                                     )}
                                     <div className="flex items-baseline justify-between gap-3 pt-1.5 mt-1.5 border-t border-gray-200">
@@ -508,15 +512,36 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 <h2 className="text-sm font-semibold text-gray-700">Déposer votre facture définitive</h2>
 
                 <div className="rounded-xl bg-blue-50 border border-blue-100 px-4 py-3 text-xs text-blue-800 leading-relaxed">
-                  Votre relevé a été <span className="font-semibold">validé par le DAF</span> : vous pouvez maintenant émettre et déposer votre facture <span className="font-semibold">définitive</span>. Éditez-la en reportant exactement les lignes et montants du relevé (bouton <span className="font-medium">« Appel à facture »</span> en haut) ; elle est contrôlée automatiquement, ligne par ligne.
+                  Votre relevé a été <span className="font-semibold">validé par le contrôle de gestion</span> : vous pouvez maintenant émettre et déposer votre facture <span className="font-semibold">définitive</span>. Éditez-la en reportant exactement les lignes et montants du relevé (bouton <span className="font-medium">« Appel à facture »</span> en haut) ; elle est contrôlée automatiquement, ligne par ligne.
                 </div>
 
+                {/* Facture rejetée par le contrôle de gestion (fichier effacé) → re-dépôt attendu. */}
+                {!statement.invoicePath && statement.disputeComment && (
+                  <div className="rounded-xl bg-red-50 border border-red-100 px-4 py-3 text-sm text-red-700">
+                    <p className="font-medium">Votre facture a été refusée par le contrôle de gestion. Corrigez-la puis redéposez-la.</p>
+                    <p className="mt-1 text-red-600">Motif : « {statement.disputeComment} »</p>
+                  </div>
+                )}
+
                 {statement.invoicePath ? (
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600 font-medium">{statement.invoicePath.split('/').pop()}</span>
-                    <button onClick={() => fileRef.current?.click()} className="text-xs text-blue-500 hover:text-blue-700 transition-colors">
-                      Remplacer
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm text-gray-600 font-medium">{statement.invoicePath.split('/').pop()}</span>
+                      {!statement.invoiceReviewedAt && (
+                        <button onClick={() => fileRef.current?.click()} className="text-xs text-blue-500 hover:text-blue-700 transition-colors">
+                          Remplacer
+                        </button>
+                      )}
+                    </div>
+                    {statement.invoiceReviewedAt ? (
+                      <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2">
+                        ✓ Facture validée par le contrôle de gestion — votre paiement va être mis en œuvre.
+                      </p>
+                    ) : (
+                      <p className="text-sm text-blue-700 bg-blue-50 border border-blue-100 rounded-lg px-3 py-2">
+                        Facture déposée — en attente de <span className="font-semibold">validation par le contrôle de gestion</span>.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div
@@ -542,11 +567,14 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                   <p className="text-sm text-red-600">{(invoiceMutation.error as Error).message}</p>
                 )}
 
-                {ocrResult && (() => {
+                {/* OCR : résultat du dépôt EN COURS (ocrResult, éphémère) OU, au reload, le dernier
+                    dépôt RECALÉ persisté côté serveur (statement.pendingOcr) → l'écart ne disparaît
+                    plus quand le commercial revient sur l'écran. */}
+                {(ocrResult ?? statement.pendingOcr) && (() => {
+                  const ocr = ocrResult ?? statement.pendingOcr!;
+                  const persisted = !ocrResult && !!statement.pendingOcr;   // rechargé, pas un dépôt frais
                   // 3 états distincts : conforme / écarts réels / facture ILLISIBLE.
-                  // Un OCR qui n'a pas pu LIRE le PDF (success=false) ne veut PAS dire que la
-                  // facture est non conforme — il ne faut pas afficher « Écarts détectés ».
-                  const state = ocrResult.match ? 'ok' : ocrResult.success ? 'mismatch' : 'unreadable';
+                  const state = ocr.match ? 'ok' : ocr.success ? 'mismatch' : 'unreadable';
                   const ui = {
                     ok:         { box: 'bg-green-50 border-green-200', icon: 'text-green-600', text: 'text-green-700', glyph: '✓', title: 'Facture conforme' },
                     mismatch:   { box: 'bg-red-50 border-red-200',     icon: 'text-red-500',   text: 'text-red-700',   glyph: '✗', title: 'Écarts détectés' },
@@ -558,22 +586,25 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                         <span className={`text-lg ${ui.icon}`}>{ui.glyph}</span>
                         <span className={`text-sm font-semibold ${ui.text}`}>{ui.title}</span>
                       </div>
+                      {persisted && (
+                        <p className="text-xs text-gray-500 mb-1.5">Votre dernière facture déposée a été recalée par le contrôle automatique. Corrigez-la puis redéposez-la ci-dessus.</p>
+                      )}
                       {state === 'unreadable' && (
                         <p className="text-xs text-amber-700">
                           Le PDF n'a pas pu être analysé (scanné, protégé ou illisible). Vérifie le fichier et redépose-le — ta facture n'est pas remise en cause.
                         </p>
                       )}
-                      {ocrResult.success && (
+                      {ocr.success && (
                         <div className="text-xs text-gray-600 space-y-0.5">
-                          {ocrResult.invoiceTotals.totalHt !== null && (
-                            <p>Total HT lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalHt)}</span></p>
+                          {ocr.invoiceTotals.totalHt !== null && (
+                            <p>Total HT lu : <span className="font-medium tabular-nums">{fmt(ocr.invoiceTotals.totalHt)}</span></p>
                           )}
-                          {ocrResult.invoiceTotals.totalTtc !== null && (
-                            <p>Total TTC lu : <span className="font-medium tabular-nums">{fmt(ocrResult.invoiceTotals.totalTtc)}</span></p>
+                          {ocr.invoiceTotals.totalTtc !== null && (
+                            <p>Total TTC lu : <span className="font-medium tabular-nums">{fmt(ocr.invoiceTotals.totalTtc)}</span></p>
                           )}
-                          {ocrResult.discrepancies.length > 0 && (
+                          {ocr.discrepancies.length > 0 && (
                             <ul className="mt-2 space-y-0.5 text-red-600">
-                              {ocrResult.discrepancies.map((d, i) => <li key={i}>• {d}</li>)}
+                              {ocr.discrepancies.map((d, i) => <li key={i}>• {d}</li>)}
                             </ul>
                           )}
                         </div>
@@ -587,7 +618,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
             {/* Accepté : en attente du 2e contrôle DAF (rien à faire pour le commercial) */}
             {isAccepted && (
               <div className="rounded-2xl bg-blue-50 border border-blue-100 px-5 py-4 text-sm text-blue-800">
-                ✅ Relevé accepté. En attente du <strong>contrôle du DAF</strong> — vous pourrez ensuite déposer votre facture définitive.
+                ✅ Relevé accepté. En attente du <strong>contrôle de gestion</strong> — vous pourrez ensuite déposer votre facture définitive.
               </div>
             )}
 
@@ -600,26 +631,26 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                     <div className="space-y-1">
                       <p><strong>Vérifiez vos informations de facturation avant de déposer votre facture</strong> — elles déterminent votre paiement et sont <strong>figées au dépôt</strong>.</p>
                       <p className="text-xs text-blue-800">
-                        Statut TVA actuel : <strong>{vat ? 'Assujetti — payé en TTC (HT + 20 %)' : 'Franchise 293 B — payé en HT seul'}</strong>.
+                        Statut TVA actuel : <strong>{vat ? 'Assujetti — payé en TTC (HT + 20 %)' : 'Non assujetti à la TVA — payé en HT seul'}</strong>.
                         Si ce n'est pas correct, corrigez-le dans{' '}
                         <Link to="/facturation" className="underline font-medium hover:text-blue-950">Facturation</Link>{' '}avant le dépôt.
                       </p>
                     </div>
                   </div>
                 )}
-                {!bankOk && (
+                {!canAccept && (
                   <div className="flex items-start gap-2 px-4 py-3 rounded-xl bg-amber-50 text-amber-800 text-sm ring-1 ring-amber-200">
                     <span className="shrink-0">⚠️</span>
                     <span>
-                      Renseignez votre <strong>IBAN</strong> et votre <strong>BIC/SWIFT</strong> dans{' '}
+                      Renseignez {!entityOk && <strong>votre entité juridique</strong>}{!entityOk && !bankOk ? ' et ' : ''}{!bankOk && <strong>votre IBAN</strong>} dans{' '}
                       <Link to="/facturation" className="underline font-medium hover:text-amber-900">Facturation</Link>{' '}
-                      avant de pouvoir accepter ce relevé (indispensable au virement de votre commission).
+                      avant de pouvoir accepter ce relevé.
                     </span>
                   </div>
                 )}
                 <div className="flex items-center justify-between">
                   <div className="text-xs text-gray-400">
-                    En acceptant, vous confirmez votre accord sur ce relevé. Le DAF le contrôlera, puis vous déposerez votre facture définitive.
+                    En acceptant, vous confirmez votre accord sur ce relevé. Le contrôle de gestion le vérifiera, puis vous déposerez votre facture définitive.
                   </div>
                   <div className="flex items-center gap-3">
                     {!refusing && (
@@ -633,8 +664,8 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                     )}
                     <button
                       onClick={() => validateMutation.mutate()}
-                      disabled={validateMutation.isPending || !bankOk}
-                      title={!bankOk ? 'Renseignez votre IBAN et BIC/SWIFT dans Facturation' : undefined}
+                      disabled={validateMutation.isPending || !canAccept}
+                      title={!canAccept ? 'Renseignez votre entité juridique et votre IBAN dans Facturation' : undefined}
                       className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700 text-white"
                     >
                       {validateMutation.isPending ? '…' : 'Accepter le relevé'}
@@ -643,35 +674,13 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                 </div>
 
                 {refusing && (
-                  <div className="bg-white rounded-2xl shadow-sm ring-1 ring-red-100 p-4 space-y-3">
-                    <label className="block text-sm font-semibold text-gray-700">Motif du refus</label>
-                    <textarea
-                      value={refuseComment}
-                      onChange={e => setRefuseComment(e.target.value)}
-                      rows={3}
-                      autoFocus
-                      placeholder="Expliquez ce qui ne vous semble pas correct (montant, devis manquant, etc.)"
-                      className="w-full text-sm border border-gray-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-red-200"
-                    />
-                    <div className="flex items-center justify-end gap-3">
-                      <button
-                        onClick={() => { setRefusing(false); setRefuseComment(''); }}
-                        className="text-sm text-gray-400 hover:text-gray-600 transition-colors"
-                      >
-                        Annuler
-                      </button>
-                      <button
-                        onClick={() => refuseMutation.mutate()}
-                        disabled={refuseMutation.isPending || refuseComment.trim().length === 0}
-                        className="text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed bg-red-600 hover:bg-red-700 text-white"
-                      >
-                        {refuseMutation.isPending ? '…' : 'Confirmer le refus'}
-                      </button>
-                    </div>
-                    {refuseMutation.isError && (
-                      <p className="text-sm text-red-600">{(refuseMutation.error as Error).message}</p>
-                    )}
-                  </div>
+                  <RefusalPanel
+                    items={statement.items.map(i => ({ id: i.id, label: i.label, amount: i.amount }))}
+                    onSubmit={(p) => refuseMutation.mutate(p)}
+                    onCancel={() => setRefusing(false)}
+                    isPending={refuseMutation.isPending}
+                    error={refuseMutation.isError ? (refuseMutation.error as Error).message : null}
+                  />
                 )}
               </div>
             )}

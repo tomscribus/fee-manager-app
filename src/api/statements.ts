@@ -27,6 +27,10 @@ export type FeeItem = {
   contactName: string | null;
   categories: string[] | null;
   reviewed: boolean;                 // coche « lu/vérifié » (aide à la revue admin)
+  // Contestation ligne à ligne par le commercial (au refus) : montant proposé + motif.
+  // Null = ligne non contestée. Affiché au manager pour cibler la correction.
+  disputeAmount: number | null;
+  disputeComment: string | null;
   createdAt: string;
 };
 
@@ -44,6 +48,9 @@ export type Statement = {
   // (bypass OCR). `pendingOcr` = le diff (pourquoi ça n'a pas matché), affiché au DAF.
   pendingInvoicePath?: string | null;
   pendingOcr?: OcrResult | null;
+  // Horodatage de la validation de la facture par le contrôle de gestion (dernière garde
+  // avant export SEPA). Null = facture déposée mais pas encore validée → non exportable.
+  invoiceReviewedAt?: string | null;
   // Statut TVA EFFECTIF du payé (figé au dépôt facture, sinon live billing). Pilote
   // l'affichage TTC vs HT (un non-assujetti 293B est payé en HT). Défaut = assujetti.
   vatEligible?: boolean;
@@ -116,6 +123,18 @@ export const statementsApi = {
       body: JSON.stringify({ reason }),
     }),
 
+  // Contrôle de gestion valide la facture déposée (dernière garde avant export SEPA).
+  approveInvoice: (id: number): Promise<Statement> =>
+    req(`/${id}/invoice/approve`, { method: 'POST' }),
+
+  // Contrôle de gestion rejette la facture déposée : elle est effacée (le commercial re-dépose).
+  rejectInvoice: (id: number, comment: string): Promise<Statement> =>
+    req(`/${id}/invoice/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comment }),
+    }),
+
   // Lignes des devis (postes produits) par project_id, depuis le CRM.
   estimateItems: (id: number): Promise<Record<string, EstimateLineItem[]>> =>
     req(`/${id}/estimate-items`),
@@ -144,11 +163,11 @@ export const statementsApi = {
   // DAF, 2e contrôle : valide (accepted → approved) ou refuse (→ contested[daf]).
   approve: (id: number): Promise<Statement> =>
     req(`/${id}/approve`, { method: 'PATCH' }),
-  dafRefuse: (id: number, comment: string): Promise<Statement> =>
+  dafRefuse: (id: number, payload: { comment?: string; lines?: { itemId: number; amount: number; comment: string }[] }): Promise<Statement> =>
     req(`/${id}/daf-refuse`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ comment }),
+      body: JSON.stringify(payload),
     }),
 
   addFeeItem: (id: number, label: string, amount: number): Promise<FeeItem> =>
@@ -176,4 +195,8 @@ export const statementsApi = {
 
   delete: (id: number): Promise<void> =>
     req(`/${id}`, { method: 'DELETE' }),
+
+  // Supprime une ligne (relevé éditable) → le devis redevient « en attente ».
+  deleteFeeItem: (statementId: number, itemId: number): Promise<void> =>
+    req(`/${statementId}/fee-items/${itemId}`, { method: 'DELETE' }),
 };

@@ -1,26 +1,27 @@
 import { NavLink } from 'react-router-dom';
 import { SSO_MODE, ssoLogout } from '../auth/sso';
+import { PERM, can, isBackOffice } from '../auth/perms';
 
 type NavItem    = { to: string; label: string; icon: string; end: boolean };
 type NavSection = { label?: string; items: NavItem[] };
 
-// Séparation volontaire : le quotidien (Suivi) vs le paramétrage sensible
-// (Configuration — modifier une règle change les montants payés).
-// « Paiements » n'apparaît que pour le DAF (canPay) — SoD : seul lui déclenche
-// les virements.
-const adminNav = (canPay: boolean): NavSection[] => [
-  { label: 'Suivi', items: [
-    { to: '/commissions', label: 'Commissions', icon: '💶', end: true },
-    { to: '/statements',  label: 'Relevés',     icon: '📄', end: false },
-    ...(canPay ? [{ to: '/paiements', label: 'Paiements', icon: '💸', end: true }] : []),
-    { to: '/audit',       label: 'Audit',       icon: '🛡️', end: true },
-  ]},
-  { label: 'Configuration', items: [
+// Nav back-office construite PAR PERMISSION : chaque entrée n'apparaît que si l'user a la
+// permission Fees correspondante. Séparation Suivi (quotidien) vs Configuration (sensible).
+function adminNav(perms: string[]): NavSection[] {
+  const suivi: NavItem[] = [];
+  if (can(perms, PERM.STATEMENTS)) suivi.push({ to: '/commissions', label: 'Commissions', icon: '💶', end: true });
+  suivi.push({ to: '/statements', label: 'Relevés', icon: '📄', end: false });
+  if (can(perms, PERM.PAYMENTS)) suivi.push({ to: '/paiements', label: 'Paiements', icon: '💸', end: true });
+  if (can(perms, PERM.AUDIT))    suivi.push({ to: '/audit', label: 'Audit', icon: '🛡️', end: true });
+
+  const sections: NavSection[] = [{ label: 'Suivi', items: suivi }];
+  if (can(perms, PERM.CONFIG)) sections.push({ label: 'Configuration', items: [
     { to: '/rule-sets',    label: 'Groupes de règles',  icon: '📦', end: true },
     { to: '/rules',        label: 'Règles',             icon: '⚡', end: true },
     { to: '/data-sources', label: 'Sources de données', icon: '🔌', end: true },
-  ]},
-];
+  ]});
+  return sections;
+}
 
 const COMMERCIAL_NAV: NavSection[] = [
   { items: [
@@ -31,14 +32,13 @@ const COMMERCIAL_NAV: NavSection[] = [
 
 interface Props {
   children: React.ReactNode;
-  role:     string;
+  perms:    string[];
   name?:    string;
-  canPay?:  boolean;
 }
 
-export function Layout({ children, role, name, canPay = false }: Props) {
-  const isAdmin = role === 'admin';
-  const nav     = isAdmin ? adminNav(canPay) : COMMERCIAL_NAV;
+export function Layout({ children, perms, name }: Props) {
+  const isAdmin = isBackOffice(perms);
+  const nav     = isAdmin ? adminNav(perms) : COMMERCIAL_NAV;
 
   return (
     <div className="flex min-h-screen bg-gray-50">

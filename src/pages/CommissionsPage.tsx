@@ -27,7 +27,7 @@ const STATE_META: Record<StatementStatus, { label: string; dot: string; pill: st
   contested: { label: 'Refusé',     dot: 'bg-red-400',     pill: 'text-red-600 bg-red-50' },
   accepted:  { label: 'Accepté',    dot: 'bg-blue-400',    pill: 'text-blue-600 bg-blue-50' },
   approved:  { label: 'Approuvé',   dot: 'bg-indigo-400',  pill: 'text-indigo-600 bg-indigo-50' },
-  paying:    { label: 'Envoyé banque', dot: 'bg-purple-400', pill: 'text-purple-600 bg-purple-50' },
+  paying:    { label: 'À mettre en paiement', dot: 'bg-purple-400', pill: 'text-purple-600 bg-purple-50' },
   paid:      { label: 'Payé',       dot: 'bg-emerald-400', pill: 'text-emerald-700 bg-emerald-50' },
 };
 

@@ -4,6 +4,8 @@ import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { statementsApi, type Statement, type StatementStatus, type FeeItem } from '../api/statements';
 import type { EstimateLineItem } from '../api/commercial';
 import { useAuth } from '../hooks/useAuth';
+import { PERM, can } from '../auth/perms';
+import { RefusalPanel, type RefusalPayload } from '../components/RefusalPanel';
 
 const EMPTY_EST: Record<string, EstimateLineItem[]> = {};
 
@@ -11,9 +13,9 @@ const STATUS_LABELS: Record<StatementStatus, string> = {
   generated: 'À valider',
   validated: 'Validé (à accepter)',
   contested: 'Contesté',
-  accepted:  'Accepté (à contrôler DAF)',
-  approved:  'Approuvé DAF (facture attendue)',
-  paying:    'Envoyé à la banque',
+  accepted:  'Accepté (à contrôler)',
+  approved:  'Approuvé — contrôle de gestion (facture attendue)',
+  paying:    'À mettre en paiement',
   paid:      'Payé',
 };
 
@@ -66,6 +68,11 @@ function FeeLineMeta({ item }: { item: FeeItem }) {
       {meta.length > 0 && (
         <span className="block text-[11px] text-gray-300 mt-0.5 tabular-nums">{meta.join('  ·  ')}</span>
       )}
+      {item.disputeComment && (
+        <span className="block text-[11px] font-medium text-red-600 mt-1">
+          ⚠ Contesté par le commercial{item.disputeAmount != null ? ` — propose ${fmt(item.disputeAmount)} HT` : ''} : « {item.disputeComment} »
+        </span>
+      )}
     </>
   );
 }
@@ -101,7 +108,7 @@ function buildSteps(item: FeeItem, vat: boolean): string[] {
     steps.push(`TVA 20% : ${eur2(item.amount * 0.2)}`);
     steps.push(`Commission TTC : ${eur2(item.amount * 1.2)}`);
   } else {
-    steps.push(`Non assujetti TVA (293 B) → payé en HT : ${eur2(item.amount)}`);
+    steps.push(`Non assujetti à la TVA → payé en HT : ${eur2(item.amount)}`);
   }
   return steps;
 }
@@ -127,7 +134,6 @@ function CalcDetail({ item, vat, estimateItems, canEdit, isEditing, isPending, o
         {hasLines && (
           <div className="bg-white rounded-xl ring-1 ring-gray-100 p-4">
             <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">Lignes du devis</p>
-            <p className="text-[11px] text-gray-300 mb-2.5">à titre indicatif — sans correspondance ligne à ligne</p>
             <div className="space-y-1">
               {estimateItems!.map(li => (
                 <div key={li.id} className="flex items-baseline justify-between gap-3 text-sm">
@@ -163,7 +169,7 @@ function CalcDetail({ item, vat, estimateItems, canEdit, isEditing, isPending, o
               )}
               {canEdit && (
                 <button onClick={onStartEdit} className="mt-2.5 text-xs font-medium text-blue-500 hover:text-blue-700 transition-colors">
-                  ✎ {item.adjustmentComment ? 'Modifier la surcharge' : 'Surcharger le montant'}
+                  ✎ Modifier le montant
                 </button>
               )}
             </>
@@ -296,11 +302,13 @@ export function StatementDetailPage() {
   const statementId = Number(id);
 
   const { identity } = useAuth();
-  const canPay = !!identity?.canPay;   // DAF : seul habilité à débloquer une facture recalée (bypass OCR)
+  // 2e contrôle DAF (approuver/refuser) + déblocage facture OCR = permission fees.control.
+  const canControl = can(identity?.perms, PERM.CONTROL);
 
   const [showAddItem,  setShowAddItem]  = useState(false);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
   const [actionErr,    setActionErr]    = useState<string | null>(null);   // erreurs valider/éditer
+  const [dafRefusing,  setDafRefusing]  = useState(false);   // panneau de refus DAF (par ligne)
 
   const { data: statement, isLoading } = useQuery<Statement>({
     queryKey: ['statement', statementId],
@@ -382,7 +390,16 @@ export function StatementDetailPage() {
     onSuccess: invalidate, onError: (e: Error) => setActionErr(e.message),
   });
   const dafRefuseMutation = useMutation({
-    mutationFn: (comment: string) => statementsApi.dafRefuse(statementId, comment),
+    mutationFn: (payload: RefusalPayload) => statementsApi.dafRefuse(statementId, payload),
+    onSuccess: () => { setDafRefusing(false); invalidate(); }, onError: (e: Error) => setActionErr(e.message),
+  });
+  // Revue de la facture déposée (dernière garde avant export SEPA) : valider / rejeter.
+  const approveInvoiceMutation = useMutation({
+    mutationFn: () => statementsApi.approveInvoice(statementId),
+    onSuccess: invalidate, onError: (e: Error) => setActionErr(e.message),
+  });
+  const rejectInvoiceMutation = useMutation({
+    mutationFn: (comment: string) => statementsApi.rejectInvoice(statementId, comment),
     onSuccess: invalidate, onError: (e: Error) => setActionErr(e.message),
   });
 
@@ -396,6 +413,13 @@ export function StatementDetailPage() {
       setEditingItemId(null);
     },
     onError: (e: Error) => setActionErr(e.message),   // édition de montant qui échouait en silence
+  });
+
+  // Supprime une ligne (relevé éditable) → le devis redevient « en attente » (live).
+  const deleteItemMutation = useMutation({
+    mutationFn: (itemId: number) => statementsApi.deleteFeeItem(statementId, itemId),
+    onSuccess: () => { setActionErr(null); queryClient.invalidateQueries({ queryKey: ['statement', statementId] }); },
+    onError: (e: Error) => setActionErr(e.message),
   });
 
   // Coche « lu/vérifié » par ligne (aide à la revue). Mise à jour optimiste pour
@@ -421,13 +445,26 @@ export function StatementDetailPage() {
   // L'admin peut éditer/supprimer les lignes tant que le relevé est À VALIDER,
   // ou quand le commercial l'a refusé (contesté) — pour corriger avant revalidation.
   const canEdit = statement?.status === 'generated' || statement?.status === 'contested';
+  // Cocher « vérifié » : le manager pendant sa revue (canEdit) OU le DAF à son 2e contrôle
+  // (relevé 'accepted' + permission control). Les coches sont réinitialisées à chaque étape.
+  const canReview = canEdit || (statement?.status === 'accepted' && canControl);
   const nextStep = statement ? NEXT_STATUS[statement.status] : undefined;
+  // Toutes les lignes doivent être vérifiées avant de pouvoir valider/revalider/approuver.
+  const allReviewed = !!statement && statement.items.length > 0 && statement.items.every(i => i.reviewed);
 
   const allItems = statement?.items ?? [];
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   function toggleExpand(itemId: number) {
     setExpanded(prev => { const n = new Set(prev); n.has(itemId) ? n.delete(itemId) : n.add(itemId); return n; });
+  }
+
+  // Coche « vérifié » : quand on VALIDE une ligne (reviewed → true), on referme
+  // automatiquement son panneau déplié (revue terminée → on passe à la suivante).
+  function toggleReviewed(item: FeeItem) {
+    const next = !item.reviewed;
+    reviewMutation.mutate({ itemId: item.id, reviewed: next });
+    if (next) setExpanded(prev => { const n = new Set(prev); n.delete(item.id); return n; });
   }
 
   // Lance l'édition d'une ligne : on déplie son panneau (le formulaire de
@@ -481,10 +518,12 @@ export function StatementDetailPage() {
                     ? '' : (statement.invoicePath ? 'Figé au dépôt de la facture' : 'Statut live (modifiable tant que la facture n\'est pas déposée)')}
                   className={`text-xs font-medium px-3 py-1 rounded-full ${vat ? 'text-emerald-600 bg-emerald-50' : 'text-amber-700 bg-amber-50'}`}
                 >
-                  {vat ? 'Assujetti TVA' : 'Non assujetti (293 B)'}{statement.invoicePath ? ' · figé' : ''}
+                  {vat ? 'Assujetti TVA' : 'Non assujetti à la TVA'}{statement.invoicePath ? ' · figé' : ''}
                 </span>
                 <span className={`text-sm font-medium px-3 py-1 rounded-full ${STATUS_COLORS[statement.status]}`}>
-                  {statement.status === 'approved' && statement.invoicePath ? 'Approuvé — prêt à payer' : STATUS_LABELS[statement.status]}
+                  {statement.status === 'approved' && statement.invoicePath
+                    ? (statement.invoiceReviewedAt ? 'Approuvé — prêt à payer' : 'Facture à valider')
+                    : STATUS_LABELS[statement.status]}
                 </span>
               </div>
             </div>
@@ -492,7 +531,7 @@ export function StatementDetailPage() {
             {/* Motif de refus — origine commercial OU DAF (2e contrôle) */}
             {statement.status === 'contested' && (
               <div className="bg-red-50 border border-red-100 rounded-xl px-4 py-3 mb-6 text-sm text-red-700">
-                <p className="font-medium">{statement.contestedBy === 'daf' ? 'Le DAF a refusé ce relevé au 2e contrôle.' : 'Le commercial a refusé ce relevé.'}</p>
+                <p className="font-medium">{statement.contestedBy === 'daf' ? 'Le contrôleur de gestion a refusé ce relevé au 2e contrôle.' : 'Le commercial a refusé ce relevé.'}</p>
                 {statement.disputeComment && <p className="mt-1 text-red-600">Motif : « {statement.disputeComment} »</p>}
                 <p className="mt-1 text-xs text-red-500">
                   {statement.contestedBy === 'daf'
@@ -515,7 +554,7 @@ export function StatementDetailPage() {
               <div className="bg-white rounded-xl ring-1 ring-blue-100 p-5">
                 <p className="text-xs font-medium text-blue-400 uppercase tracking-wide mb-1">{vat ? 'Total TTC' : 'À payer (HT)'}</p>
                 <p className="text-3xl font-bold text-blue-600 tabular-nums">{fmt(totalTtc)}</p>
-                <p className="text-[11px] text-gray-400 mt-1">{vat ? 'Assujetti TVA (20 %)' : 'Non assujetti — 293 B'}</p>
+                <p className="text-[11px] text-gray-400 mt-1">{vat ? 'Assujetti TVA (20 %)' : 'Non assujetti à la TVA'}</p>
               </div>
             </div>
 
@@ -586,14 +625,21 @@ export function StatementDetailPage() {
                                 </td>
                                 {canEdit && (
                                   <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                    <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                    <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Modifier le montant">✎</button>
+                                    <button
+                                      onClick={() => { if (window.confirm(`Supprimer cette ligne (${item.label}) ?\n\nElle repartira dans les commissions « en attente ».`)) deleteItemMutation.mutate(item.id); }}
+                                      disabled={deleteItemMutation.isPending}
+                                      className="ml-2 text-gray-300 hover:text-red-500 transition-colors disabled:opacity-40"
+                                      title="Supprimer la ligne (repart en attente)"
+                                    >🗑</button>
                                   </td>
                                 )}
                                 <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
                                   <button
-                                    onClick={() => reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed })}
-                                    title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                    className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
+                                    onClick={() => toggleReviewed(item)}
+                                    disabled={!canReview}
+                                    title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                    className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
                                   >✓</button>
                                 </td>
                               </tr>,
@@ -624,12 +670,7 @@ export function StatementDetailPage() {
                             >
                               <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
                                 <span className="inline-flex items-start gap-2">
-                                  <button
-                                      onClick={(e) => { e.stopPropagation(); reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed }); }}
-                                      title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                      className={`mt-0.5 shrink-0 w-5 h-5 flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
-                                    >✓</button>
-                                    <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
                                   <span>
                                     <span className="block">{item.label}</span>
                                     <FeeLineMeta item={item} />
@@ -642,13 +683,27 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Modifier le montant">✎</button>
+                                  <button
+                                    onClick={() => { if (window.confirm(`Supprimer cette ligne (${item.label}) ?\n\nElle repartira dans les commissions « en attente ».`)) deleteItemMutation.mutate(item.id); }}
+                                    disabled={deleteItemMutation.isPending}
+                                    className="ml-2 text-gray-300 hover:text-red-500 transition-colors disabled:opacity-40"
+                                    title="Supprimer la ligne (repart en attente)"
+                                  >🗑</button>
                                 </td>
                               )}
+                              <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
+                                <button
+                                  onClick={() => toggleReviewed(item)}
+                                  disabled={!canReview}
+                                  title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
+                                >✓</button>
+                              </td>
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={canEdit ? 4 : 3} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
@@ -672,12 +727,7 @@ export function StatementDetailPage() {
                             >
                               <td className="px-5 py-3.5 text-gray-700 cursor-pointer select-none" onClick={() => toggleExpand(item.id)}>
                                 <span className="inline-flex items-start gap-2">
-                                  <button
-                                      onClick={(e) => { e.stopPropagation(); reviewMutation.mutate({ itemId: item.id, reviewed: !item.reviewed }); }}
-                                      title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                      className={`mt-0.5 shrink-0 w-5 h-5 flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
-                                    >✓</button>
-                                    <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
+                                  <span className="mt-0.5"><ExpandChevron open={expanded.has(item.id)} /></span>
                                   <span>
                                     <span className="block">{item.label}</span>
                                     <FeeLineMeta item={item} />
@@ -692,13 +742,27 @@ export function StatementDetailPage() {
                               </td>
                               {canEdit && (
                                 <td className="px-4 py-3.5 text-right w-20" onClick={e => e.stopPropagation()}>
-                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Surcharger le montant">✎</button>
+                                  <button onClick={() => startEdit(item.id)} className="text-gray-300 hover:text-blue-500 transition-colors" title="Modifier le montant">✎</button>
+                                  <button
+                                    onClick={() => { if (window.confirm(`Supprimer cette ligne (${item.label}) ?\n\nElle repartira dans les commissions « en attente ».`)) deleteItemMutation.mutate(item.id); }}
+                                    disabled={deleteItemMutation.isPending}
+                                    className="ml-2 text-gray-300 hover:text-red-500 transition-colors disabled:opacity-40"
+                                    title="Supprimer la ligne (repart en attente)"
+                                  >🗑</button>
                                 </td>
                               )}
+                              <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
+                                <button
+                                  onClick={() => toggleReviewed(item)}
+                                  disabled={!canReview}
+                                  title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
+                                >✓</button>
+                              </td>
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 3 : 2} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={canEdit ? 4 : 3} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
@@ -719,26 +783,61 @@ export function StatementDetailPage() {
               )}
             </div>
 
-            {/* Invoice upload */}
+            {/* Facture — visible SEULEMENT quand elle est pertinente : à partir de 'approved'
+                (dépôt attendu/fait), ou si une facture / un pending existe déjà. Avant le 2e
+                contrôle DAF, la facture n'est pas encore attendue → on n'affiche pas ce bloc. */}
+            {(statement.invoicePath || statement.pendingInvoicePath || statement.status === 'approved' || statement.status === 'paying' || statement.status === 'paid') && (
             <div className="bg-white rounded-2xl shadow-sm ring-1 ring-gray-100 p-5 mb-4">
               <h2 className="text-sm font-semibold text-gray-700 mb-3">Facture</h2>
               {/* Admin: consultation — la facture est déposée par le bénéficiaire. */}
               {statement.invoicePath ? (
-                <button
-                  onClick={async () => {
-                    const w = window.open('', '_blank');
-                    try {
-                      const url = await statementsApi.invoiceUrl(statementId);
-                      if (w) w.location.href = url; else window.open(url, '_blank');
-                    } catch {
-                      w?.close();
-                      alert("Impossible d'ouvrir la facture.");
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors"
-                >
-                  📄 {statement.invoicePath.split('/').pop()} <span className="text-xs text-gray-400">— ouvrir</span>
-                </button>
+                <div className="space-y-3">
+                  <button
+                    onClick={async () => {
+                      const w = window.open('', '_blank');
+                      try {
+                        const url = await statementsApi.invoiceUrl(statementId);
+                        if (w) w.location.href = url; else window.open(url, '_blank');
+                      } catch {
+                        w?.close();
+                        alert("Impossible d'ouvrir la facture.");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 transition-colors"
+                  >
+                    📄 {statement.invoicePath.split('/').pop()} <span className="text-xs text-gray-400">— ouvrir</span>
+                  </button>
+
+                  {/* Dernière garde : le contrôle de gestion valide (ou rejette) la facture déposée
+                      avant qu'elle devienne exportable en SEPA. */}
+                  {statement.status === 'approved' && canControl && (
+                    statement.invoiceReviewedAt ? (
+                      <p className="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                        ✓ Facture validée — prête à être mise en paiement.
+                      </p>
+                    ) : (
+                      <div className="flex items-center gap-3 pt-1">
+                        <button
+                          onClick={() => approveInvoiceMutation.mutate()}
+                          disabled={approveInvoiceMutation.isPending}
+                          className="text-sm font-medium px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-40"
+                        >
+                          {approveInvoiceMutation.isPending ? '…' : '✓ Valider la facture'}
+                        </button>
+                        <button
+                          onClick={() => {
+                            const comment = window.prompt('Rejeter cette facture (elle sera effacée, le bénéficiaire devra la re-déposer).\n\nMotif (optionnel, communiqué au bénéficiaire) :') ?? '';
+                            rejectInvoiceMutation.mutate(comment.trim());
+                          }}
+                          disabled={rejectInvoiceMutation.isPending}
+                          className="text-sm font-medium px-4 py-2 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
+                        >
+                          {rejectInvoiceMutation.isPending ? '…' : '✗ Refuser la facture'}
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
               ) : statement.pendingInvoicePath ? (
                 /* Facture RECALÉE par l'OCR, garée en attente : le DAF (canPay) peut la débloquer. */
                 <div className="space-y-3">
@@ -746,7 +845,7 @@ export function StatementDetailPage() {
                     <span className="leading-none">⚠️</span>
                     <div>
                       <p className="font-medium text-amber-800">Facture déposée, recalée par le contrôle automatique.</p>
-                      <p className="text-xs text-amber-600 mt-0.5">En attente de contrôle manuel par le DAF.</p>
+                      <p className="text-xs text-amber-600 mt-0.5">En attente de contrôle manuel par le contrôleur de gestion.</p>
                       {statement.pendingOcr?.discrepancies?.length ? (
                         <ul className="mt-1.5 text-xs text-amber-700 list-disc list-inside space-y-0.5">
                           {statement.pendingOcr.discrepancies.map((d, i) => <li key={i}>{d}</li>)}
@@ -770,7 +869,7 @@ export function StatementDetailPage() {
                     >
                       📄 Voir la facture recalée
                     </button>
-                    {canPay && (
+                    {canControl && (
                       <button
                         onClick={() => {
                           const reason = window.prompt('Débloquer cette facture malgré le contrôle automatique.\n\nMotif (obligatoire, tracé en audit) — ex. « PDF scanné illisible, montants vérifiés à la main » :');
@@ -788,11 +887,12 @@ export function StatementDetailPage() {
                 <p className="text-sm text-gray-400 italic">Aucune facture déposée</p>
               )}
             </div>
+            )}
 
             {/* Actions */}
             <div className="flex items-center justify-between gap-3">
               <div className="text-xs text-gray-400">
-                {statement.status === 'accepted' && !canPay && <span>En attente du 2e contrôle du DAF</span>}
+                {statement.status === 'accepted' && !canControl && <span>En attente du contrôle de gestion</span>}
                 {statement.status === 'approved' && !statement.invoicePath && <span className="text-amber-500">En attente du dépôt de la facture définitive par le commercial</span>}
               </div>
               <div className="flex items-center gap-2">
@@ -800,8 +900,9 @@ export function StatementDetailPage() {
                 {nextStep && (
                   <button
                     onClick={() => statusMutation.mutate(nextStep.status)}
-                    disabled={statusMutation.isPending}
-                    className={`text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 ${nextStep.color}`}
+                    disabled={statusMutation.isPending || !allReviewed}
+                    title={!allReviewed ? 'Vérifiez toutes les lignes avant de valider' : undefined}
+                    className={`text-sm font-medium px-5 py-2.5 rounded-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${nextStep.color}`}
                   >
                     {statusMutation.isPending ? '…' : nextStep.label}
                   </button>
@@ -810,29 +911,43 @@ export function StatementDetailPage() {
                 {statement.status === 'contested' && (
                   <button
                     onClick={() => revalidateMutation.mutate()}
-                    disabled={revalidateMutation.isPending}
-                    className="text-sm font-medium px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white transition-colors disabled:opacity-40"
+                    disabled={revalidateMutation.isPending || !allReviewed}
+                    title={!allReviewed ? 'Vérifiez toutes les lignes avant de revalider' : undefined}
+                    className="text-sm font-medium px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {revalidateMutation.isPending ? '…' : 'Revalider'}
                   </button>
                 )}
                 {/* DAF : 2e contrôle sur un relevé accepté */}
-                {statement.status === 'accepted' && canPay && (
+                {statement.status === 'accepted' && canControl && !dafRefusing && (
                   <>
                     <button
-                      onClick={() => { const c = window.prompt('Motif du refus (le relevé repart au manager pour correction) :'); if (c && c.trim()) dafRefuseMutation.mutate(c.trim()); }}
+                      onClick={() => setDafRefusing(true)}
                       disabled={dafRefuseMutation.isPending}
                       className="text-sm font-medium px-4 py-2.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
                     >Refuser</button>
                     <button
                       onClick={() => approveMutation.mutate()}
-                      disabled={approveMutation.isPending}
-                      className="text-sm font-medium px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-40"
-                    >{approveMutation.isPending ? '…' : 'Valider (2e contrôle)'}</button>
+                      disabled={approveMutation.isPending || !allReviewed}
+                      title={!allReviewed ? 'Vérifiez toutes les lignes avant de valider' : undefined}
+                      className="text-sm font-medium px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >{approveMutation.isPending ? '…' : 'Valider'}</button>
                   </>
                 )}
               </div>
             </div>
+            {/* DAF : panneau de refus DÉTAILLÉ (par ligne), même mode que le commercial. */}
+            {statement.status === 'accepted' && canControl && dafRefusing && (
+              <div className="mt-3">
+                <RefusalPanel
+                  items={statement.items.map(i => ({ id: i.id, label: i.label, amount: i.amount }))}
+                  onSubmit={(p) => dafRefuseMutation.mutate(p)}
+                  onCancel={() => setDafRefusing(false)}
+                  isPending={dafRefuseMutation.isPending}
+                  error={dafRefuseMutation.isError ? (dafRefuseMutation.error as Error).message : null}
+                />
+              </div>
+            )}
           </>
         )}
       </div>

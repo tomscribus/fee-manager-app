@@ -61,7 +61,7 @@ export function MyBillingPage() {
             Je suis assujetti à la TVA
           </label>
           <p className="text-xs text-gray-400 mt-1.5">
-            Décochez si vous êtes en franchise (TVA non applicable, art. 293 B) → vous facturez en HT.
+            Décochez si vous n'êtes pas assujetti à la TVA → vous facturez en HT.
           </p>
         </div>
 
@@ -71,13 +71,13 @@ export function MyBillingPage() {
           <input
             value={iban}
             onChange={e => setIban(e.target.value.toUpperCase())}
-            placeholder={data?.has_iban ? `•••• ${data.iban_last4} (laisser vide pour ne pas changer)` : 'FR76 …'}
-            className={`w-full px-3 py-2 text-sm font-mono border rounded-lg focus:outline-none focus:ring-2 ${ibanInvalid ? 'border-red-300 focus:ring-red-100 focus:border-red-400' : 'border-gray-200 focus:ring-blue-100 focus:border-blue-300'}`}
+            placeholder={data?.has_iban ? `•••• ${data.iban_last4}  (laisser vide pour conserver)` : 'FR76 …'}
+            className={`w-full px-3 py-2 text-sm font-mono border rounded-lg focus:outline-none focus:ring-2 ${data?.has_iban ? 'placeholder:text-gray-900' : ''} ${ibanInvalid ? 'border-red-300 focus:ring-red-100 focus:border-red-400' : 'border-gray-200 focus:ring-blue-100 focus:border-blue-300'}`}
           />
           {ibanInvalid
             ? <p className="text-xs text-red-600 mt-1.5">IBAN invalide (vérifiez le pays, la longueur et la clé de contrôle).</p>
             : <p className="text-xs text-gray-400 mt-1.5">
-                Mis en majuscules automatiquement.{data?.has_iban ? ` IBAN enregistré, se terminant par ${data.iban_last4}.` : ''}
+                {data?.has_iban ? 'Ne remplissez ce champ que pour remplacer l\'IBAN actuel.' : 'Mis en majuscules automatiquement.'}
               </p>}
         </div>
 

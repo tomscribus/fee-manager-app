@@ -24,7 +24,7 @@ const STATUS_META: Record<StatementStatus, { label: string; dot: string; pill: s
   contested: { label: 'Contesté',  dot: 'bg-red-400',     pill: 'text-red-600 bg-red-50',           active: 'bg-red-100 text-red-700 ring-1 ring-red-400/60' },
   accepted:  { label: 'Accepté',   dot: 'bg-blue-400',    pill: 'text-blue-600 bg-blue-50',         active: 'bg-blue-100 text-blue-700 ring-1 ring-blue-400/60' },
   approved:  { label: 'Approuvé',  dot: 'bg-indigo-400',  pill: 'text-indigo-600 bg-indigo-50',     active: 'bg-indigo-100 text-indigo-700 ring-1 ring-indigo-400/60' },
-  paying:    { label: 'Envoyé banque', dot: 'bg-purple-400', pill: 'text-purple-600 bg-purple-50',  active: 'bg-purple-100 text-purple-700 ring-1 ring-purple-400/60' },
+  paying:    { label: 'À mettre en paiement', dot: 'bg-purple-400', pill: 'text-purple-600 bg-purple-50',  active: 'bg-purple-100 text-purple-700 ring-1 ring-purple-400/60' },
   paid:      { label: 'Payé',      dot: 'bg-emerald-400', pill: 'text-emerald-700 bg-emerald-50',   active: 'bg-emerald-100 text-emerald-700 ring-1 ring-emerald-400/60' },
 };
 
@@ -129,7 +129,7 @@ function GenerateMenu() {
         onClick={() => setOpen(o => !o)}
         className="text-sm font-medium px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
       >
-        Générer
+        Générer les relevés de commissions
       </button>
       {open && (
         <div className="absolute right-0 mt-1 w-80 bg-white border border-gray-200 rounded-xl shadow-lg z-20 p-2 max-h-96 overflow-auto">
@@ -277,14 +277,19 @@ const columns = [
       const pendingInvoice = !info.row.original.invoicePath && !!info.row.original.pendingInvoicePath;
       // Approuvé DAF AVEC facture déposée → prêt à payer (le statut brut reste 'approved').
       const readyToPay = info.getValue() === 'approved' && !!info.row.original.invoicePath;
+      // Contesté : distinguer l'origine (refus DAF = attend une correction manager ; refus commercial).
+      const cb = info.row.original.contestedBy;
+      const label = readyToPay ? 'Prêt à payer'
+        : info.getValue() === 'contested' ? (cb === 'daf' ? 'Contesté CG' : cb === 'commercial' ? 'Contesté comm.' : 'Contesté')
+        : m.label;
       return (
         <span className="inline-flex items-center gap-1.5">
           <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${m.pill}`}>
             <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
-            {readyToPay ? 'Prêt à payer' : m.label}
+            {label}
           </span>
           {pendingInvoice && (
-            <span className="inline-flex items-center text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-amber-700" title="Facture recalée par le contrôle automatique — à débloquer par le DAF">
+            <span className="inline-flex items-center text-xs font-medium px-2 py-1 rounded-full bg-amber-50 text-amber-700" title="Facture recalée par le contrôle automatique — à débloquer par le contrôleur de gestion">
               ⚠️ facture à contrôler
             </span>
           )}

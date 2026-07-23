@@ -10,6 +10,7 @@ export type PendingPayment = {
   iban_last4:      string | null;
   has_iban:        boolean;
   has_invoice:     boolean;   // facture définitive déposée (obligatoire avant export SEPA)
+  invoice_reviewed: boolean;  // facture validée par le contrôle de gestion → exportable
 };
 
 // Relevé « envoyé à la banque » (paying) : porte le lot SEPA.

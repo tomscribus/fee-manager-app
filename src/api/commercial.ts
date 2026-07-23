@@ -79,7 +79,7 @@ export const commercialApi = {
   statements:       (token: string): Promise<Statement[]>          => req('', token),
   statement:        (token: string, id: number): Promise<Statement> => req(`/${id}`, token),
   accept:           (token: string, id: number): Promise<Statement> => req(`/${id}/accept`, token, 'PATCH'),
-  refuse:           (token: string, id: number, comment: string): Promise<Statement> => req(`/${id}/refuse`, token, 'PATCH', JSON.stringify({ comment })),
+  refuse:           (token: string, id: number, payload: { comment?: string; lines?: { itemId: number; amount: number; comment: string }[] }): Promise<Statement> => req(`/${id}/refuse`, token, 'PATCH', JSON.stringify(payload)),
   uploadInvoice:    (token: string, id: number, file: File): Promise<InvoiceUploadResponse> => {
     const form = new FormData();
     form.append('file', file);
