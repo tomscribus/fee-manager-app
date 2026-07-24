@@ -65,9 +65,13 @@ function GenerateMenu() {
   // crmusers gérés par ce manager). Ici on ne fait plus aucun filtre de scope.
   const people = peopleRaw;
 
-  // On retire les MEMBRES d'agence : leur feed est vide (couverts par l'agence) → générer
-  // pour eux ne produit jamais de relevé. On garde les agences et les indépendants.
-  const generatable = people.filter(u => (u.owned_affiliate_id ?? 0) > 0 || u.id_affiliate === 0);
+  // On retire les MEMBRES d'agence (feed vide, couverts par l'agence) — MAIS uniquement
+  // si l'agence propriétaire de leur affilié est bien présente dans la liste. Sinon ce
+  // « membre » EST de fait la seule agence de son affilié (ex. Agence Rueil-Malmaison,
+  // owned_affiliate_id=0) et doit rester générable. On garde aussi agences et indépendants.
+  const ownedAff = new Set(people.filter(u => (u.owned_affiliate_id ?? 0) > 0).map(u => u.owned_affiliate_id));
+  const generatable = people.filter(u =>
+    u.id_affiliate === 0 || (u.owned_affiliate_id ?? 0) > 0 || !ownedAff.has(u.id_affiliate));
   // Filtre de recherche sur le nom — la liste peut faire ~99 personnes.
   const term = q.trim().toLowerCase();
   const visiblePeople = term ? generatable.filter(u => u.user_name.toLowerCase().includes(term)) : generatable;
