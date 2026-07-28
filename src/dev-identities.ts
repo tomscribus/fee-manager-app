@@ -37,16 +37,15 @@ export const DEV_IDENTITIES: DevIdentity[] = [
     token: makeDevJwt({ id: 1, name: 'Admin Test', permissions: ['*'] }),
   },
   {
-    // Fee controller (comme dans l'IdP) : gestion des relevés + 2e contrôle + revue facture.
-    // Ownership global (voit tous les relevés). PAS de paiement, PAS d'action commerciale.
+    // Fee controller : 2e contrôle + revue de facture UNIQUEMENT (fees.control). Ownership
+    // global (voit tous les relevés) mais PAS d'actions manager/commercial ni de paiement.
     label: 'Fee controller',
-    token: makeDevJwt({ id: 1, name: 'Fee controller', permissions: ['fees.statements.manage', 'fees.control', 'fees.audit'] }),
+    token: makeDevJwt({ id: 1, name: 'Fee controller', permissions: ['fees.control', 'fees.audit'] }),
   },
   {
-    // Fee payer (comme dans l'IdP) : gestion des relevés + export SEPA + mark-paid.
-    // Ownership global. PAS de 2e contrôle, PAS d'action commerciale.
+    // Fee payer : export SEPA + mark-paid UNIQUEMENT (fees.payments). Ownership global.
     label: 'Fee payer',
-    token: makeDevJwt({ id: 1, name: 'Fee payer', permissions: ['fees.statements.manage', 'fees.payments', 'fees.audit'] }),
+    token: makeDevJwt({ id: 1, name: 'Fee payer', permissions: ['fees.payments', 'fees.audit'] }),
   },
   // Pas de « Manager » générique : on incarne uniquement les managers NOMMÉS (liste
   // dynamique dans DevBanner via getManagers), chacun avec son vrai périmètre.
