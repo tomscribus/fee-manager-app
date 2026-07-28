@@ -442,11 +442,14 @@ export function StatementDetailPage() {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['statement', statementId] }),
   });
 
-  // L'admin peut éditer/supprimer les lignes tant que le relevé est À VALIDER,
-  // ou quand le commercial l'a refusé (contesté) — pour corriger avant revalidation.
-  const canEdit = statement?.status === 'generated' || statement?.status === 'contested';
-  // Cocher « vérifié » : le manager pendant sa revue (canEdit) OU le DAF à son 2e contrôle
-  // (relevé 'accepted' + permission control). Les coches sont réinitialisées à chaque étape.
+  // Actions MANAGER (éditer/supprimer/ajouter une ligne, valider, revalider) = permission
+  // fees.statements.manage, ET seulement tant que le relevé est À VALIDER ou contesté. Un
+  // fee controller (fees.control seul) n'a PAS cette permission → il ne voit pas ces actions
+  // (le back les refusait déjà en 403 ; on aligne le front pour ne pas les afficher).
+  const canManageStmt = can(identity?.perms, PERM.STATEMENTS);
+  const canEdit = canManageStmt && (statement?.status === 'generated' || statement?.status === 'contested');
+  // Cocher « vérifié » : le manager pendant sa revue (canEdit) OU le fee controller à son 2e
+  // contrôle (relevé 'accepted' + permission control). Les coches sont réinitialisées à chaque étape.
   const canReview = canEdit || (statement?.status === 'accepted' && canControl);
   const nextStep = statement ? NEXT_STATUS[statement.status] : undefined;
   // Toutes les lignes doivent être vérifiées avant de pouvoir valider/revalider/approuver.
@@ -897,7 +900,7 @@ export function StatementDetailPage() {
               </div>
               <div className="flex items-center gap-2">
                 {/* Manager : valider (generated → validated) */}
-                {nextStep && (
+                {canManageStmt && nextStep && (
                   <button
                     onClick={() => statusMutation.mutate(nextStep.status)}
                     disabled={statusMutation.isPending || !allReviewed}
@@ -908,7 +911,7 @@ export function StatementDetailPage() {
                   </button>
                 )}
                 {/* Manager : revalider un contesté (routé selon l'origine par le back) */}
-                {statement.status === 'contested' && (
+                {canManageStmt && statement.status === 'contested' && (
                   <button
                     onClick={() => revalidateMutation.mutate()}
                     disabled={revalidateMutation.isPending || !allReviewed}
