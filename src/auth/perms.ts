@@ -6,6 +6,7 @@ export const PERM = {
   CONFIG:      'fees.config',
   AUDIT:       'fees.audit',
   IMPERSONATE: 'fees.impersonate',
+  PURGE:       'fees.purge',   // purge manuelle d'un relevé + ses fees (outil pilote)
 } as const;
 
 // A la permission `perm` ? ('*' = super-admin.)

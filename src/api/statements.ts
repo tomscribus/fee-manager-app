@@ -196,6 +196,11 @@ export const statementsApi = {
   delete: (id: number): Promise<void> =>
     req(`/${id}`, { method: 'DELETE' }),
 
+  // Purge manuelle (outil pilote) : supprime le relevé + toutes ses fees, tout statut.
+  // Permission dédiée fees.purge côté back.
+  purge: (id: number): Promise<{ purged: boolean; feesDeleted: number }> =>
+    req(`/${id}/purge`, { method: 'DELETE' }),
+
   // Supprime une ligne (relevé éditable) → le devis redevient « en attente ».
   deleteFeeItem: (statementId: number, itemId: number): Promise<void> =>
     req(`/${statementId}/fee-items/${itemId}`, { method: 'DELETE' }),

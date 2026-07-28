@@ -304,6 +304,8 @@ export function StatementDetailPage() {
   const { identity } = useAuth();
   // 2e contrôle DAF (approuver/refuser) + déblocage facture OCR = permission fees.control.
   const canControl = can(identity?.perms, PERM.CONTROL);
+  // Purge manuelle (outil pilote) = permission dédiée fees.purge.
+  const canPurge = can(identity?.perms, PERM.PURGE);
 
   const [showAddItem,  setShowAddItem]  = useState(false);
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
@@ -402,6 +404,12 @@ export function StatementDetailPage() {
     mutationFn: (comment: string) => statementsApi.rejectInvoice(statementId, comment),
     onSuccess: invalidate, onError: (e: Error) => setActionErr(e.message),
   });
+  // Purge manuelle (outil pilote) : supprime le relevé + ses fees, puis retour à la liste.
+  const purgeMutation = useMutation({
+    mutationFn: () => statementsApi.purge(statementId),
+    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['statements'] }); navigate('/statements'); },
+    onError: (e: Error) => setActionErr(e.message),
+  });
 
   // Admin surcharge le montant d'une ligne (avec justification) sur un relevé à valider.
   const editItemMutation = useMutation({
@@ -486,12 +494,28 @@ export function StatementDetailPage() {
     <div className="p-8">
       <div className="max-w-4xl mx-auto">
 
-        <button
-          onClick={() => navigate('/statements')}
-          className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-600 transition-colors mb-6"
-        >
-          ← Statements
-        </button>
+        <div className="flex items-center justify-between mb-6">
+          <button
+            onClick={() => navigate('/statements')}
+            className="flex items-center gap-1.5 text-sm text-gray-400 hover:text-gray-600 transition-colors"
+          >
+            ← Statements
+          </button>
+          {/* Purge manuelle (outil PILOTE) — permission dédiée fees.purge, tout statut. */}
+          {canPurge && statement && (
+            <button
+              onClick={() => {
+                if (window.confirm(`Purger définitivement le relevé de ${statement.commercialName} (#${statement.id}) et TOUTES ses lignes de commission ?\n\nCette action est irréversible.`))
+                  purgeMutation.mutate();
+              }}
+              disabled={purgeMutation.isPending}
+              className="text-xs font-medium px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors disabled:opacity-40"
+              title="Supprimer ce relevé et toutes ses fees (outil pilote)"
+            >
+              {purgeMutation.isPending ? '…' : '🗑 Purger le relevé'}
+            </button>
+          )}
+        </div>
 
         {actionErr && (
           <div className="mb-4 flex items-start gap-2 px-4 py-3 rounded-lg bg-red-50 text-red-700 text-sm">
