@@ -23,6 +23,9 @@ export type FeeItem = {
   quoteRef: string | null;
   quoteDate: string | null;
   installDate: string | null;
+  // Type de la date d'éligibilité : 'pose' (PV/PAC), 'mairie' ou 'acompte' (ITE). Null = ancienne
+  // ligne → traitée comme 'pose'. Détermine le libellé affiché à droite du nom.
+  installDateKind: 'pose' | 'mairie' | 'acompte' | null;
   contactId: number | null;
   contactName: string | null;
   categories: string[] | null;
@@ -55,6 +58,9 @@ export type Statement = {
   // l'affichage TTC vs HT (un non-assujetti 293B est payé en HT). Défaut = assujetti.
   vatEligible?: boolean;
   total: number;
+  // Mois de clôture (référence) 'YYYY-MM' choisi à la génération = borne cumulative. Null pour
+  // les relevés générés sans mois. Distinct de la période réelle des lignes (min/maxInstallDate).
+  closingMonth?: string | null;
   createdAt: string;
   items: FeeItem[];
   itemCount?: number;
@@ -94,11 +100,12 @@ export const statementsApi = {
     req<{ data: number[] }>('/candidates').then(r => r.data),
 
   // Génération par lot CÔTÉ SERVEUR (le worker borne le débit CRM) → fiable & rapide.
-  generateAllBatch: (people: { crmuser_id: number; name: string; id_affiliate?: number }[]): Promise<{ created: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] }> =>
+  // `month` = mois de clôture 'YYYY-MM' : ne prend que les commissions dont la date ≤ fin de mois.
+  generateAllBatch: (people: { crmuser_id: number; name: string; id_affiliate?: number }[], month?: string): Promise<{ created: number; existing: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] }> =>
     req('/generate-all', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ people }),
+      body: JSON.stringify(month ? { people, month } : { people }),
     }),
 
   // Résout les noms de contacts en live depuis le CRM (par contact_id).
@@ -141,11 +148,11 @@ export const statementsApi = {
 
   // Admin génère (ou régénère) le relevé d'une personne. Feed unifié : le CRM
   // résout la population (interne / propriétaire d'agence / membre) via le crmuser_id.
-  generate: (crmuserId: number, name: string, idAffiliate = 0): Promise<Statement | null> =>
+  generate: (crmuserId: number, name: string, idAffiliate = 0, month?: string): Promise<Statement | null> =>
     req('/generate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ crmuser_id: crmuserId, name, id_affiliate: idAffiliate }),
+      body: JSON.stringify(month ? { crmuser_id: crmuserId, name, id_affiliate: idAffiliate, month } : { crmuser_id: crmuserId, name, id_affiliate: idAffiliate }),
     }),
 
   updateStatus: (id: number, status: StatementStatus): Promise<Statement> =>

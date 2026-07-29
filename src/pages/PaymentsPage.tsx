@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getPending, downloadSepa, redownloadSepa, markPaid, revertPaying, type SendingPayment } from '../api/payments';
+import { getPending, downloadSepa, redownloadSepa, markPaid, revertPaying, type SendingPayment, type CompanyKey } from '../api/payments';
+import { CompanyAccounts } from '../components/CompanyAccounts';
 
 function fmt(n: number) {
   return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -19,11 +20,32 @@ export function PaymentsPage() {
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
+  // Prélèvements d'avance saisis par le DAF (saisie libre, en euros, par relevé).
+  const [deductions, setDeductions] = useState<Map<number, string>>(new Map());
+  // Entité payeuse du prochain export. Un fichier SEPA ne porte qu'UN compte débiteur, donc
+  // un lot = une entité — le DAF choisit laquelle avant de générer.
+  const [payer, setPayer] = useState<CompanyKey>('internal');
+
   const toExport   = data?.toExport ?? [];
   const sending    = data?.sending ?? [];
   const payable    = toExport.filter(r => r.has_iban && r.has_invoice && r.invoice_reviewed);   // IBAN + facture validée par le contrôle de gestion
-  const selTotal   = toExport.filter(r => selected.has(r.id)).reduce((s, r) => s + r.amount, 0);
-  const configured = data?.company.configured ?? false;
+  // Montant réellement prélevé : plafonné par le solde d'avance ET par le virement (jamais négatif).
+  const deductionOf = (r: { id: number; amount: number; advance_balance: number }) => {
+    const raw = Number((deductions.get(r.id) ?? '').replace(',', '.'));
+    if (!Number.isFinite(raw) || raw <= 0) return 0;
+    return Math.min(raw, r.advance_balance, r.amount);
+  };
+  const netOf      = (r: { id: number; amount: number; advance_balance: number }) => Math.round((r.amount - deductionOf(r)) * 100) / 100;
+  const selRows    = toExport.filter(r => selected.has(r.id));
+  const selTotal   = selRows.reduce((s, r) => s + netOf(r), 0);
+  const selDeduced = selRows.reduce((s, r) => s + deductionOf(r), 0);
+  const entities   = data?.companies ?? [];
+  const payerEntity = entities.find(e => e.key === payer);
+  const configured  = payerEntity?.configured ?? false;
+
+  function setDeduction(id: number, value: string) {
+    setDeductions(prev => { const n = new Map(prev); value ? n.set(id, value) : n.delete(id); return n; });
+  }
 
   // Relevés « envoyés » regroupés par lot SEPA.
   const batches = useMemo(() => {
@@ -33,7 +55,12 @@ export function PaymentsPage() {
       b.rows.push(r); m.set(r.sepa_batch_id, b);
     }
     return [...m.entries()]
-      .map(([id, b]) => ({ id, at: b.at, rows: b.rows, total: b.rows.reduce((s, r) => s + r.amount, 0) }))
+      // Total du lot = ce qui a RÉELLEMENT été viré : montant − prélèvement d'avance appliqué
+      // (le fichier SEPA porte déjà le net ; afficher le brut ferait diverger écran et banque).
+      .map(([id, b]) => ({
+        id, at: b.at, rows: b.rows, payer: b.rows[0]?.sepa_payer ?? null,
+        total: b.rows.reduce((s, r) => s + (r.amount - (r.advance_deducted ?? 0)), 0),
+      }))
       .sort((a, b) => (a.at < b.at ? 1 : -1));
   }, [sending]);
 
@@ -46,8 +73,17 @@ export function PaymentsPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: ['payments-pending'] });
 
   const sepaMutation = useMutation({
-    mutationFn: () => downloadSepa([...selected]),
-    onSuccess: () => { refresh(); setSelected(new Set()); setErr(null); setMsg('Fichier SEPA généré et téléchargé — déposez-le sur le portail de la banque. Les relevés sont passés en « À mettre en paiement ».'); },
+    mutationFn: () => downloadSepa(
+      [...selected],
+      selRows.map(r => ({ statementId: r.id, amount: deductionOf(r) })).filter(d => d.amount > 0),
+      payer,
+    ),
+    onSuccess: (res) => {
+      refresh(); setSelected(new Set()); setDeductions(new Map()); setErr(null);
+      setMsg(res?.noTransfer
+        ? (res.message ?? 'Aucun virement à émettre : paiements absorbés par les avances.')
+        : 'Fichier SEPA généré et téléchargé — déposez-le sur le portail de la banque. Les relevés sont passés en « À mettre en paiement ».');
+    },
     onError: (e: Error) => { setMsg(null); setErr(e.message); },
   });
   const redownloadMutation = useMutation({
@@ -79,9 +115,12 @@ export function PaymentsPage() {
         </p>
       </header>
 
+      {entities.length > 0 && <CompanyAccounts entities={entities} />}
+
       {!configured && (
         <div className="mb-4 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
-          ⚠️ Compte débiteur de l'entreprise non configuré (<code>COMPANY_IBAN</code>/<code>COMPANY_BIC</code>) → génération SEPA indisponible.
+          ⚠️ L'entité sélectionnée n'a pas de compte émetteur → génération SEPA indisponible.
+          Renseignez-la dans « Comptes émetteurs » ci-dessus.
         </div>
       )}
 
@@ -95,6 +134,7 @@ export function PaymentsPage() {
               <th className="text-left px-4 py-3 font-semibold">Relevé</th>
               <th className="text-left px-4 py-3 font-semibold">Bénéficiaire</th>
               <th className="text-left px-4 py-3 font-semibold">IBAN</th>
+              <th className="text-right px-4 py-3 font-semibold">Avance</th>
               <th className="text-right px-4 py-3 font-semibold">Montant</th>
             </tr>
           </thead>
@@ -108,16 +148,57 @@ export function PaymentsPage() {
                   {r.has_invoice && !r.invoice_reviewed && <Link to={`/statements/${r.id}`} className="ml-2 text-[10px] font-medium text-blue-600 hover:underline">facture à valider →</Link>}
                 </td>
                 <td className="px-4 py-3 font-mono text-xs">{r.has_iban ? <span className="text-gray-600">•••• {r.iban_last4}</span> : <span className="text-red-500">IBAN manquant</span>}</td>
-                <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-800">{fmt(r.amount)}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span></td>
+                {/* Avance disponible + montant que le DAF décide d'en prélever sur CE virement. */}
+                <td className="px-4 py-3 text-right">
+                  {r.advance_balance > 0 ? (
+                    <div className="flex flex-col items-end gap-1">
+                      <span className="text-[11px] text-amber-700">dispo {fmt(r.advance_balance)}</span>
+                      <input
+                        value={deductions.get(r.id) ?? ''}
+                        onChange={e => setDeduction(r.id, e.target.value)}
+                        inputMode="decimal"
+                        placeholder="0"
+                        title={`Prélever sur l'avance (max ${fmt(Math.min(r.advance_balance, r.amount))})`}
+                        className="w-24 px-2 py-1 text-xs text-right rounded-lg border border-amber-200 bg-amber-50/60 tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-100"
+                      />
+                    </div>
+                  ) : <span className="text-[11px] text-gray-300">—</span>}
+                </td>
+                <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-800">
+                  {deductionOf(r) > 0 && (
+                    <span className="block text-[11px] font-normal text-gray-400 line-through">{fmt(r.amount)}</span>
+                  )}
+                  {fmt(netOf(r))}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span>
+                </td>
               </tr>
             ))}
-            {toExport.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-gray-400">Aucun relevé approuvé à exporter.</td></tr>}
+            {toExport.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-400">Aucun relevé approuvé à exporter.</td></tr>}
           </tbody>
         </table>
       </div>
       <div className="mt-3 flex items-center gap-3">
-        <span className="text-sm text-gray-500">{selected.size} sélectionné(s) · <span className="font-semibold text-gray-700">{fmt(selTotal)}</span></span>
+        <span className="text-sm text-gray-500">
+          {selected.size} sélectionné(s)
+          {selDeduced > 0 && <> · <span className="text-amber-700">−{fmt(selDeduced)} d'avance</span></>}
+          {' '}· <span className="font-semibold text-gray-700">{fmt(selTotal)}</span> à virer
+        </span>
         <div className="flex-1" />
+        {/* Un pain.001 ne porte qu'UN débiteur → le lot entier part de cette entité. */}
+        <label className="flex items-center gap-2 text-sm text-gray-600">
+          Payer depuis
+          <select
+            value={payer}
+            onChange={e => setPayer(e.target.value as CompanyKey)}
+            className="px-2 py-1.5 text-sm rounded-lg border border-gray-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
+          >
+            {entities.map(e => (
+              <option key={e.key} value={e.key} disabled={!e.configured}>
+                {e.key === 'internal' ? 'Entité interne' : 'Entité affiliés'}
+                {e.iban_last4 ? ` (•••• ${e.iban_last4})` : ' — non configurée'}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           onClick={() => sepaMutation.mutate()}
           disabled={selected.size === 0 || !configured || busy}
@@ -138,6 +219,11 @@ export function PaymentsPage() {
                   <span className="text-xs font-semibold text-blue-700">Lot {batch.id}</span>
                   <span className="text-xs text-blue-500">généré le {fmtDate(batch.at)}</span>
                   <span className="text-xs text-blue-500">· {batch.rows.length} virement(s) · <b>{fmt(batch.total)}</b></span>
+                  {batch.payer && (
+                    <span className="text-xs text-blue-500">
+                      · depuis <b>{batch.payer === 'internal' ? 'entité interne' : 'entité affiliés'}</b>
+                    </span>
+                  )}
                 </div>
                 <table className="w-full text-sm">
                   <tbody className="divide-y divide-gray-100">
@@ -146,7 +232,15 @@ export function PaymentsPage() {
                         <td className="px-4 py-2 text-gray-500 tabular-nums w-20">#{String(r.id).padStart(4, '0')}</td>
                         <td className="px-4 py-2 font-medium text-gray-800">{r.commercial_name}</td>
                         <td className="px-4 py-2 font-mono text-xs text-gray-600">•••• {r.iban_last4}</td>
-                        <td className="px-4 py-2 text-right tabular-nums font-semibold text-gray-800">{fmt(r.amount)}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span></td>
+                        {/* Montant RÉELLEMENT viré (net d'avance), avec le brut barré si prélèvement. */}
+                        <td className="px-4 py-2 text-right tabular-nums font-semibold text-gray-800">
+                          {r.advance_deducted > 0 && (
+                            <span className="block text-[11px] font-normal text-amber-700">
+                              <span className="text-gray-400 line-through">{fmt(r.amount)}</span> −{fmt(r.advance_deducted)} d'avance
+                            </span>
+                          )}
+                          {fmt(r.amount - (r.advance_deducted ?? 0))}<span className="ml-1 text-[10px] font-normal text-gray-400">{r.vat_eligible ? 'TTC' : 'HT'}</span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

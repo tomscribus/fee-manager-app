@@ -54,6 +54,16 @@ function eur2(n: number) {
 // Fiche projet sur le CRM (crm.groupeverlaine.net) — ouvre la fiche contact/projet.
 const crmProjectUrl = (idProject: number) => `https://crm.groupeverlaine.net/crm/contact.php?id_project=${idProject}`;
 
+// Libellé de la date d'éligibilité affichée à droite du nom. PV/PAC = pose du projet ;
+// ITE = accord mairie / acompte (jamais la pose). Null (anciennes lignes) → « Pose ».
+function installDateLabel(kind: FeeItem['installDateKind']): string {
+  switch (kind) {
+    case 'mairie':  return 'Accord mairie';
+    case 'acompte': return 'Acompte';
+    default:        return 'Pose';
+  }
+}
+
 function FeeLineMeta({ item }: { item: FeeItem }) {
   // Chaque « part » est un nœud (le projet est un LIEN vers le CRM, le reste du texte).
   const parts: React.ReactNode[] = [];
@@ -74,7 +84,7 @@ function FeeLineMeta({ item }: { item: FeeItem }) {
     <>
       {(item.contactName || item.installDate) && (
         <span className="block text-xs text-gray-400 mt-0.5">
-          {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `Pose ${fmtDate(item.installDate)}` : ''}
+          {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `${installDateLabel(item.installDateKind)} ${fmtDate(item.installDate)}` : ''}
         </span>
       )}
       {parts.length > 0 && (

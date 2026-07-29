@@ -34,16 +34,29 @@ function fmt(n: number) {
   return new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
+// Clôture mensuelle : on génère « ce qui est devenu commissionnable ≤ fin du mois choisi »
+// (cumulatif : un dossier d'un mois passé non encore sur un relevé est rattrapé). Défaut = mois
+// PRÉCÉDENT (on clôture vers le 10 du mois suivant). `max` = mois courant (pas de mois futur).
+function monthOffset(delta: number): string {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + delta, 1)).toISOString().slice(0, 7);
+}
+function monthLabel(m: string): string {
+  const [y, mo] = m.split('-').map(Number);
+  return new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+}
+
 // Admin: génère le relevé d'une personne (ou de toutes). role/feed déduits de
 // id_affiliate (>0 = affilié → feed id_affiliate ; sinon commercial → feed crmuser_id).
 function GenerateMenu() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [result, setResult] = useState<{ created: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] } | null>(null);
+  const [result, setResult] = useState<{ created: number; existing: number; skipped: number; failed: number; failures: { crmuserId: number; name: string; error: string }[] } | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number; created: number } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const [q, setQ] = useState('');   // recherche dans la liste des personnes
+  const [month, setMonth] = useState(monthOffset(-1));   // mois de clôture (défaut = mois précédent)
 
   // Fermeture au clic-extérieur / Échap (mais pas pendant une génération en cours).
   useEffect(() => {
@@ -83,7 +96,7 @@ function GenerateMenu() {
 
   async function generateOne(u: CrmUser) {
     setBusy(String(u.id));
-    try { await statementsApi.generate(u.id, u.user_name, u.id_affiliate); refresh(); }
+    try { await statementsApi.generate(u.id, u.user_name, u.id_affiliate, month); refresh(); }
     finally { setBusy(null); }
   }
 
@@ -104,14 +117,14 @@ function GenerateMenu() {
     // CRM reste borné côté serveur (sémaphore concurrency=8), pas par la taille du chunk.
     const CHUNK = 10;
     const total = payload.length;
-    const tally = { created: 0, skipped: 0, failed: 0 };
+    const tally = { created: 0, existing: 0, skipped: 0, failed: 0 };
     const failures: { crmuserId: number; name: string; error: string }[] = [];
     setProgress({ done: 0, total, created: 0 });
     for (let i = 0; i < payload.length; i += CHUNK) {
       const chunk = payload.slice(i, i + CHUNK);
       try {
-        const r = await statementsApi.generateAllBatch(chunk);
-        tally.created += r.created; tally.skipped += r.skipped; tally.failed += r.failed;
+        const r = await statementsApi.generateAllBatch(chunk, month);
+        tally.created += r.created; tally.existing += r.existing ?? 0; tally.skipped += r.skipped; tally.failed += r.failed;
         failures.push(...(r.failures ?? []));   // échecs par-personne remontés par le serveur
       } catch (e) {
         // La requête entière a échoué (réseau/5xx) : pas de détail serveur → on marque tout le chunk.
@@ -137,6 +150,20 @@ function GenerateMenu() {
       </button>
       {open && (
         <div className="absolute right-0 mt-1 w-80 bg-white border border-gray-200 rounded-xl shadow-lg z-20 p-2 max-h-96 overflow-auto">
+          <label className="block px-1 pt-1 pb-2">
+            <span className="text-xs font-medium text-gray-600">Mois de clôture</span>
+            <input
+              type="month"
+              value={month}
+              max={monthOffset(0)}
+              disabled={busy != null}
+              onChange={e => setMonth(e.target.value || monthOffset(-1))}
+              className="mt-1 w-full px-3 py-1.5 text-sm rounded-lg border border-gray-200 focus:outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-300 disabled:opacity-40"
+            />
+            <span className="mt-1 block text-[11px] text-gray-400">
+              Commissions dont la date d'éligibilité ≤ fin {monthLabel(month)} (les retards sont rattrapés).
+            </span>
+          </label>
           <button
             onClick={generateAll}
             disabled={busy != null}
@@ -161,6 +188,7 @@ function GenerateMenu() {
           {!busy && result && (
             <div className="mb-1 px-3 py-1.5 text-xs text-gray-500 bg-gray-50 rounded-lg">
               ✓ {result.created} relevé{result.created > 1 ? 's' : ''} généré{result.created > 1 ? 's' : ''}
+              {result.existing > 0 && <span className="text-amber-600"> · {result.existing} déjà ouvert{result.existing > 1 ? 's' : ''} (à clôturer d'abord)</span>}
               {result.failed > 0 && <span className="text-red-500"> · {result.failed} échec{result.failed > 1 ? 's' : ''}</span>}
               {result.failures.length > 0 && (
                 <ul className="mt-1 space-y-0.5 text-red-400">
@@ -214,6 +242,10 @@ const statusFilterFn: FilterFn<Statement> = (row, _id, value: string[]) =>
 const commercialFilterFn: FilterFn<Statement> = (row, _id, value: string[]) =>
   !value.length || value.includes(String(row.original.commercialId));
 
+// Mois de clôture : '' représente les relevés sans mois (anciens / non bornés).
+const monthFilterFn: FilterFn<Statement> = (row, _id, value: string[]) =>
+  !value.length || value.includes(row.original.closingMonth ?? '');
+
 function SortChevrons({ sorted }: { sorted: false | 'asc' | 'desc' }) {
   return (
     <span className="inline-flex flex-col ml-1.5 gap-[1px] opacity-40 group-hover:opacity-80 transition-opacity">
@@ -238,6 +270,19 @@ const columns = [
     header: 'Commercial',
     cell: info => <span className="font-medium text-gray-800">{info.getValue()}</span>,
     filterFn: commercialFilterFn,
+  }),
+  // Mois de clôture (référence) = borne cumulative choisie à la génération. Distinct de la
+  // période réelle des lignes (qui déborde avec le rattrapage). Null = relevé non borné (ancien).
+  col.accessor(row => row.closingMonth ?? '', {
+    id: 'closingMonth',
+    header: 'Mois',
+    cell: info => {
+      const m = info.getValue();
+      return m
+        ? <span className="text-[13px] font-medium text-gray-700 capitalize">{monthLabel(m)}</span>
+        : <span className="text-[13px] text-gray-300">—</span>;
+    },
+    filterFn: monthFilterFn,
   }),
   // Période = plage des dates de POSE (min→max), pas le mois de génération. Tri sur la
   // pose la plus récente (repli createdAt). Plage fournie par l'API (min/maxInstallDate).
@@ -339,6 +384,7 @@ export function StatementsListPage() {
   const [search,           setSearch]           = useState('');
   const [activeStatuses,   setActiveStatuses]    = useState<Set<string>>(new Set(ALL_STATUSES));
   const [activeCommercials, setActiveCommercials] = useState<Set<string>>(new Set());
+  const [activeMonths,     setActiveMonths]      = useState<Set<string>>(new Set());   // vide = tous les mois
   // Catégories : on stocke les DÉCOCHÉES (défaut vide = tout coché).
   const [excludedCats,     setExcludedCats]      = useState<Set<string>>(new Set());
   const [sorting,          setSorting]          = useState<SortingState>([{ id: 'period', desc: true }]);
@@ -377,10 +423,11 @@ export function StatementsListPage() {
   // Les facettes pilotent directement les filtres de colonnes TanStack.
   const columnFilters: ColumnFiltersState = useMemo(() => {
     const cf: ColumnFiltersState = [];
-    if (activeStatuses.size)    cf.push({ id: 'status',     value: [...activeStatuses] });
-    if (activeCommercials.size) cf.push({ id: 'commercial', value: [...activeCommercials] });
+    if (activeStatuses.size)    cf.push({ id: 'status',       value: [...activeStatuses] });
+    if (activeCommercials.size) cf.push({ id: 'commercial',   value: [...activeCommercials] });
+    if (activeMonths.size)      cf.push({ id: 'closingMonth', value: [...activeMonths] });
     return cf;
-  }, [activeStatuses, activeCommercials]);
+  }, [activeStatuses, activeCommercials, activeMonths]);
 
   const table = useReactTable({
     data:    filtered,
@@ -400,9 +447,18 @@ export function StatementsListPage() {
     () => people.map(p => ({ value: String(p.id), label: `${p.user_name}${p.id_affiliate > 0 ? ' · affilié' : ''}` })),
     [people],
   );
+  const monthOptions: FacetOption[] = useMemo(() => {
+    const set = new Set<string>();
+    let hasNull = false;
+    for (const s of allStatements) { if (s.closingMonth) set.add(s.closingMonth); else hasNull = true; }
+    const opts = [...set].sort((a, b) => b.localeCompare(a)).map(m => ({ value: m, label: monthLabel(m) }));
+    if (hasNull) opts.push({ value: '', label: 'Sans mois' });
+    return opts;
+  }, [allStatements]);
 
   function onStatuses(next: Set<string>)    { setActiveStatuses(next);    table.setPageIndex(0); }
   function onCommercials(next: Set<string>) { setActiveCommercials(next); table.setPageIndex(0); }
+  function onMonths(next: Set<string>)      { setActiveMonths(next);      table.setPageIndex(0); }
   function onCats(next: Set<string>) {
     setExcludedCats(new Set(categoryOptions.map(o => o.value).filter(v => !next.has(v))));
     table.setPageIndex(0);
@@ -441,6 +497,9 @@ export function StatementsListPage() {
           </div>
 
           <FacetedFilter label="Commercial" options={commercialOptions} selected={activeCommercials} onChange={onCommercials} searchable />
+          {monthOptions.length > 0 && (
+            <FacetedFilter label="Mois" options={monthOptions} selected={activeMonths} onChange={onMonths} />
+          )}
           <FacetedFilter label="État" options={statusOptions} selected={activeStatuses} onChange={onStatuses} />
           {categoryOptions.length > 0 && (
             <FacetedFilter label="Catégorie" options={categoryOptions} selected={selectedCats} onChange={onCats} searchable={categoryOptions.length > 8} />

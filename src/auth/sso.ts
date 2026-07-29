@@ -8,10 +8,24 @@ import { DEV_AUTH_ENABLED } from '../dev-identities';
 export const SSO_MODE = !DEV_AUTH_ENABLED;
 
 const IDP          = 'https://id.groupeverlaine.com';
+// ISSUER RÉEL, d'après la découverte OIDC (`/.well-known/openid-configuration`) : `id.` n'est qu'un
+// ALIAS qui redirige (302) `/authorize` vers `account.`. Le login se déroule donc sur `account.`, et
+// c'est là que l'IdP pose son cookie de session HOST-ONLY.
+//
+// C'est capital pour la déconnexion : un cookie host-only sur `account.groupeverlaine.com` et un
+// cookie `Domain=.groupeverlaine.com` sont DEUX entrées distinctes pour le navigateur. Appeler
+// /end_session sur `id.` n'émet qu'une suppression host-only pour `id.` (où il n'y a rien) plus une
+// suppression de domaine — le cookie host-only de `account.` SURVIT et l'utilisateur est reconnecté
+// en silence. L'end-session doit donc taper `account.` directement.
+const IDP_ISSUER   = 'https://account.groupeverlaine.com';
 const CLIENT_ID    = 'fees.groupeverlaine.com';
 // redirect_uri ENREGISTRÉ pour l'app Fees (fixe, pas window.location.origin :
 // l'IdP le valide, et un accès via un autre domaine casserait sinon l'OAuth).
 const REDIRECT_URI = 'https://fees.groupeverlaine.com/auth/callback';
+// Retour après déconnexion. ENREGISTRÉ côté IdP au même titre que redirect_uri : une URI non
+// déclarée est refusée (l'IdP répond « Signed out » en texte brut sans rediriger). Vérifié :
+// `payments.groupeverlaine.com` n'est PAS enregistrée → toujours renvoyer sur `fees.`.
+const POST_LOGOUT_URI = 'https://fees.groupeverlaine.com/';
 
 const TOKEN_KEY    = 'commercial_token';      // access token (réutilise la clé existante → authHeaders inchangé)
 const REFRESH_KEY  = 'fees.refresh';
@@ -116,9 +130,22 @@ export async function ensureAuth(): Promise<void> {
   return redirectToLogin();
 }
 
+// Déconnexion RP-initiated (OIDC). Vider les tokens locaux NE SUFFIT PAS : le cookie de session
+// de l'IdP reste valide, donc /authorize ré-émet un code en silence et l'utilisateur est
+// reconnecté aussitôt — « Déconnexion » semblait ne rien faire. `prompt=login` a été essayé : cet
+// IdP l'IGNORE. Seul /end_session termine réellement la session (il expire les cookies
+// authorization / refresh / idp_client_id, y compris sur le domaine .groupeverlaine.com).
+//
+// ⚠️ Conséquence VOULUE mais large : les cookies étant posés sur .groupeverlaine.com, cette
+// déconnexion est GLOBALE — elle déconnecte aussi le CRM et les autres apps Verlaine.
 export function ssoLogout(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
   localStorage.removeItem('impersonate_token');   // ne pas garder une impersonation après logout
-  redirectToLogin();
+  sessionStorage.removeItem(VERIFIER_KEY);        // pas de PKCE en cours à laisser traîner
+  sessionStorage.removeItem(STATE_KEY);
+  window.location.assign(
+    `${IDP_ISSUER}/end_session?client_id=${encodeURIComponent(CLIENT_ID)}`   // `account.`, pas `id.` — cf. IDP_ISSUER
+    + `&post_logout_redirect_uri=${encodeURIComponent(POST_LOGOUT_URI)}`,
+  );
 }

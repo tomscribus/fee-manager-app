@@ -69,9 +69,26 @@ async function req<T>(path: string, token: string, method = 'GET', body?: BodyIn
   return res.json();
 }
 
+// Prévisionnel (lecture seule) : commissions qui deviendraient éligibles d'ici la fin du mois
+// courant, hors déjà validé/payé. Montants NON validés → estimation sous réserve.
+export type PreviewItem = {
+  label: string;
+  amount: number;
+  dealProjectId?: number | null;
+  crmProjectId?: number | null;
+  dealName?: string | null;
+  quoteRef?: string | null;
+  installDate?: string | null;
+  installDateKind?: 'pose' | 'mairie' | 'acompte' | null;
+  categories?: string[] | null;
+};
+// Cumulatif « à ce jour » : le front groupe items par mois de commissionnement (installDate).
+export type PreviewResponse = { total: number; items: PreviewItem[] };
+
 export const commercialApi = {
   me:               (token: string): Promise<CommercialMe>         => req('/me', token),
   current:          (token: string): Promise<Statement | null>     => req('/current', token),
+  preview:          (token: string): Promise<PreviewResponse>      => req('/preview', token),
   enrichCurrent:    (token: string): Promise<EnrichedItem[]>       => req('/current/enrich', token),
   enrichStatement:  (token: string, id: number): Promise<EnrichedItem[]> => req(`/${id}/enrich`, token),
   estimateItemsBatch:   (token: string): Promise<Record<string, EstimateLineItem[]>> => req('/current/estimate-items', token),

@@ -40,14 +40,16 @@ export const DEV_IDENTITIES: DevIdentity[] = [
     // Fee controller (comme l'IdP) : 2e contrôle + revue facture (fees.control) + impersonation.
     // Ownership global (voit tous les relevés) mais PAS d'actions manager/commercial ni paiement ;
     // peut IMPERSONNER un manager (fees.impersonate) → la bannière liste les managers.
+    // `fees.config` = accès Règles / Groupes de règles / Sources de données.
     label: 'Fee controller',
-    token: makeDevJwt({ id: 1, name: 'Fee controller', permissions: ['fees.control', 'fees.audit', 'fees.impersonate'] }),
+    token: makeDevJwt({ id: 1, name: 'Fee controller', permissions: ['fees.control', 'fees.audit', 'fees.impersonate', 'fees.purge', 'fees.config'] }),
   },
   {
     // Fee payer (comme l'IdP) : export SEPA + mark-paid (fees.payments) + impersonation.
     // Ownership global ; PAS de 2e contrôle ni action commerciale ; peut impersonner un manager.
+    // `fees.config` = accès Règles / Groupes de règles / Sources de données.
     label: 'Fee payer',
-    token: makeDevJwt({ id: 1, name: 'Fee payer', permissions: ['fees.payments', 'fees.audit', 'fees.impersonate'] }),
+    token: makeDevJwt({ id: 1, name: 'Fee payer', permissions: ['fees.payments', 'fees.audit', 'fees.impersonate', 'fees.purge', 'fees.config'] }),
   },
   // Pas de « Manager » générique : on incarne uniquement les managers NOMMÉS (liste
   // dynamique dans DevBanner via getManagers), chacun avec son vrai périmètre.

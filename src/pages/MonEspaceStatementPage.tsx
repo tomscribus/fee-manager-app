@@ -2,7 +2,7 @@ import { useRef, useMemo, useState } from 'react';
 import { useParams, useNavigate, Navigate, Link } from 'react-router-dom';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
 import { commercialApi, type EnrichedItem, type EstimateLineItem, type OcrResult, InvoiceValidationError } from '../api/commercial';
-import type { Statement, StatementStatus } from '../api/statements';
+import type { Statement, StatementStatus, FeeItem } from '../api/statements';
 import { getMyBilling } from '../api/billing';
 import { RefusalPanel, type RefusalPayload } from '../components/RefusalPanel';
 import { periodLabel, installRange } from '../lib/period';
@@ -34,6 +34,11 @@ function fmt(n: number) {
 
 function fmtDate(s: string) {
   return new Date(s).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+// Libellé de la date d'éligibilité : PV/PAC = pose ; ITE = accord mairie / acompte.
+function installDateLabel(kind: FeeItem['installDateKind']): string {
+  return kind === 'mairie' ? 'Accord mairie' : kind === 'acompte' ? 'Acompte' : 'Pose';
 }
 
 export function MonEspaceStatementPage({ token }: { token: string }) {
@@ -373,7 +378,7 @@ export function MonEspaceStatementPage({ token }: { token: string }) {
                       const meta = [
                         e?.quoteRef ?? '',
                         e?.quoteDate ? fmtDate(e.quoteDate) : '',
-                        item.installDate ? `Pose ${fmtDate(item.installDate)}` : '',
+                        item.installDate ? `${installDateLabel(item.installDateKind)} ${fmtDate(item.installDate)}` : '',
                       ].filter(Boolean).join(' · ');
                       // Identifiants CRM (devis, projet, contact) + catégorie d'activité.
                       const ids = [

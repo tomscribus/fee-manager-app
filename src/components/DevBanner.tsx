@@ -14,10 +14,36 @@ export function DevBanner({ canImpersonate, impersonating, onImpersonate }: Prop
   const navigate    = useNavigate();
   const queryClient = useQueryClient();
   const [id, setId] = useState('');
+  // Repli persistant : la bannière peut être masquée (réduite en badge), état gardé en
+  // localStorage → reste masquée au reload. Hook AVANT tout return.
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('devBanner.collapsed') === '1');
   // Managers + leur périmètre (pour incarner un manager donné). Hook AVANT tout return.
   const { data: managers = [] } = useQuery({ queryKey: ['managers'], queryFn: getManagers, enabled: canImpersonate });
 
   if (!canImpersonate) return null;
+
+  function setHidden(v: boolean) {
+    setCollapsed(v);
+    localStorage.setItem('devBanner.collapsed', v ? '1' : '0');
+  }
+
+  // Masquée : petit badge discret qui la ré-ouvre au clic. Si une impersonation est active,
+  // on le signale clairement (sécurité : ne pas oublier qu'on incarne quelqu'un).
+  if (collapsed) {
+    return (
+      <button
+        onClick={() => setHidden(false)}
+        title="Ouvrir les outils dev / impersonation"
+        className={`fixed top-4 right-4 z-50 flex items-center gap-1.5 text-xs rounded-full px-3 py-1.5 shadow-lg transition-opacity ${
+          impersonating
+            ? 'bg-amber-500 text-white opacity-90 hover:opacity-100'
+            : 'bg-gray-900 text-gray-300 opacity-40 hover:opacity-100'
+        }`}
+      >
+        🎭 {impersonating ? 'impersonation active' : 'dev'}
+      </button>
+    );
+  }
 
   function apply(token: string | null) {
     onImpersonate(token);
@@ -88,6 +114,14 @@ export function DevBanner({ canImpersonate, impersonating, onImpersonate }: Prop
         />
         <button type="submit" className="px-2 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 font-medium">→</button>
       </form>
+
+      {/* Masquer la bannière (réduite en badge, persistant). */}
+      <span className="w-px h-4 bg-gray-700 mx-1" />
+      <button
+        onClick={() => setHidden(true)}
+        title="Masquer"
+        className="px-1.5 py-1 rounded-lg text-gray-400 hover:bg-gray-700 hover:text-white font-medium"
+      >✕</button>
     </div>
   );
 }

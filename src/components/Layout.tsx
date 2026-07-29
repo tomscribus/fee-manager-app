@@ -12,6 +12,7 @@ function adminNav(perms: string[]): NavSection[] {
   if (can(perms, PERM.STATEMENTS)) suivi.push({ to: '/commissions', label: 'Commissions', icon: '💶', end: true });
   suivi.push({ to: '/statements', label: 'Relevés', icon: '📄', end: false });
   if (can(perms, PERM.PAYMENTS)) suivi.push({ to: '/paiements', label: 'Paiements', icon: '💸', end: true });
+  if (can(perms, PERM.PAYMENTS)) suivi.push({ to: '/avances',   label: 'Avances',   icon: '🏦', end: true });
   if (can(perms, PERM.AUDIT))    suivi.push({ to: '/audit', label: 'Audit', icon: '🛡️', end: true });
 
   const sections: NavSection[] = [{ label: 'Suivi', items: suivi }];
@@ -25,8 +26,9 @@ function adminNav(perms: string[]): NavSection[] {
 
 const COMMERCIAL_NAV: NavSection[] = [
   { items: [
-    { to: '/statements',   label: 'Relevés',     icon: '📄', end: false },
-    { to: '/facturation',  label: 'Facturation', icon: '🏦', end: true },
+    { to: '/statements',   label: 'Relevés',           icon: '📄', end: false },
+    { to: '/previsionnel', label: 'Commissions à venir', icon: '📈', end: true },
+    { to: '/facturation',  label: 'Facturation',       icon: '🏦', end: true },
   ]},
 ];
 

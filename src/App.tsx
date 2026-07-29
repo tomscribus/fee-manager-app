@@ -11,8 +11,10 @@ import { RuleSetsPage } from './pages/RuleSetsPage';
 import { AuditPage } from './pages/AuditPage';
 import { MyBillingPage } from './pages/MyBillingPage';
 import { PaymentsPage } from './pages/PaymentsPage';
+import { AdvancesPage } from './pages/AdvancesPage';
 import { MonEspacePage } from './pages/MonEspacePage';
 import { MonEspaceStatementPage } from './pages/MonEspaceStatementPage';
+import { PrevisionnelPage } from './pages/PrevisionnelPage';
 import { useAuth } from './hooks/useAuth';
 import { PERM, can, isBackOffice } from './auth/perms';
 import { ssoLogout } from './auth/sso';
@@ -41,6 +43,9 @@ export default function App() {
             element={backOffice ? <StatementDetailPage /> : <MonEspaceStatementPage token={token} />}
           />
 
+          {/* Prévisionnel du commercial : ses commissions à venir (mois courant), lecture seule */}
+          <Route path="/previsionnel" element={<PrevisionnelPage token={token} />} />
+
           {/* Self-service : chaque payé édite SES infos de facturation */}
           <Route path="/facturation" element={<MyBillingPage />} />
 
@@ -57,7 +62,12 @@ export default function App() {
             </>
           )}
           {can(identity.perms, PERM.AUDIT) && <Route path="/audit" element={<AuditPage />} />}
-          {can(identity.perms, PERM.PAYMENTS) && <Route path="/paiements" element={<PaymentsPage />} />}
+          {can(identity.perms, PERM.PAYMENTS) && (
+            <>
+              <Route path="/paiements" element={<PaymentsPage />} />
+              <Route path="/avances"   element={<AdvancesPage />} />
+            </>
+          )}
 
           <Route path="*" element={<Navigate to="/statements" replace />} />
         </Routes>
