@@ -51,13 +51,25 @@ function eur2(n: number) {
 
 // Sous-ligne d'infos d'une commission : client + date de pose, puis les identifiants CRM
 // (devis, projet, contact) et la catégorie d'activité — traçabilité manager & commercial.
+// Fiche projet sur le CRM (crm.groupeverlaine.net) — ouvre la fiche contact/projet.
+const crmProjectUrl = (idProject: number) => `https://crm.groupeverlaine.net/crm/contact.php?id_project=${idProject}`;
+
 function FeeLineMeta({ item }: { item: FeeItem }) {
-  const meta = [
-    item.dealProjectId != null ? `Devis #${item.dealProjectId}` : null,
-    item.crmProjectId  != null ? `Projet #${item.crmProjectId}` : null,
-    item.contactId     != null ? `Contact #${item.contactId}` : null,
-    item.categories && item.categories.length ? item.categories.join(', ') : null,
-  ].filter(Boolean);
+  // Chaque « part » est un nœud (le projet est un LIEN vers le CRM, le reste du texte).
+  const parts: React.ReactNode[] = [];
+  if (item.dealProjectId != null) parts.push(<>Devis #{item.dealProjectId}</>);
+  if (item.crmProjectId != null) parts.push(
+    <a
+      href={crmProjectUrl(item.crmProjectId)}
+      target="_blank"
+      rel="noreferrer"
+      onClick={e => e.stopPropagation()}
+      className="text-blue-400 hover:text-blue-600 hover:underline"
+      title="Ouvrir le projet sur le CRM"
+    >Projet #{item.crmProjectId} ↗</a>,
+  );
+  if (item.contactId != null) parts.push(<>Contact #{item.contactId}</>);
+  if (item.categories && item.categories.length) parts.push(<>{item.categories.join(', ')}</>);
   return (
     <>
       {(item.contactName || item.installDate) && (
@@ -65,8 +77,10 @@ function FeeLineMeta({ item }: { item: FeeItem }) {
           {item.contactName}{item.contactName && item.installDate ? ' · ' : ''}{item.installDate ? `Pose ${fmtDate(item.installDate)}` : ''}
         </span>
       )}
-      {meta.length > 0 && (
-        <span className="block text-[11px] text-gray-300 mt-0.5 tabular-nums">{meta.join('  ·  ')}</span>
+      {parts.length > 0 && (
+        <span className="block text-[11px] text-gray-300 mt-0.5 tabular-nums">
+          {parts.map((p, i) => <span key={i}>{i > 0 ? '  ·  ' : ''}{p}</span>)}
+        </span>
       )}
       {item.disputeComment && (
         <span className="block text-[11px] font-medium text-red-600 mt-1">
