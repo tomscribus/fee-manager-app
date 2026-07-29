@@ -459,6 +459,10 @@ export function StatementDetailPage() {
   // Cocher « vérifié » : le manager pendant sa revue (canEdit) OU le fee controller à son 2e
   // contrôle (relevé 'accepted' + permission control). Les coches sont réinitialisées à chaque étape.
   const canReview = canEdit || (statement?.status === 'accepted' && canControl);
+  // colSpan du détail replié = colonnes visibles : libellé + montant (+ édition si canEdit)
+  // (+ vérifié si canReview). La colonne « Vérifié » disparaît quand il n'y a pas de
+  // validation à faire (fee payer, ou statut non-actionnable) → pas de colonne vide.
+  const detailColSpan = 2 + (canEdit ? 1 : 0) + (canReview ? 1 : 0);
   const nextStep = statement ? NEXT_STATUS[statement.status] : undefined;
   // Toutes les lignes doivent être vérifiées avant de pouvoir valider/revalider/approuver.
   const allReviewed = !!statement && statement.items.length > 0 && statement.items.every(i => i.reviewed);
@@ -590,7 +594,7 @@ export function StatementDetailPage() {
               <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
                 <span className="flex items-baseline gap-2">
                   <span className="text-xs font-semibold text-gray-400 uppercase tracking-wide">Lignes de commission</span>
-                  {statement.items.length > 0 && (
+                  {canReview && statement.items.length > 0 && (
                     <span className="text-[11px] font-medium text-gray-400">
                       <span className={`font-semibold ${statement.items.every(i => i.reviewed) ? 'text-emerald-600' : 'text-gray-500'}`}>{statement.items.filter(i => i.reviewed).length}</span>/{statement.items.length} vérifiées
                     </span>
@@ -622,7 +626,7 @@ export function StatementDetailPage() {
                     <>
                       <div className="px-5 py-2.5 bg-gray-50 border-b border-gray-100 flex items-center justify-between">
                         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Commissions par devis</span>
-                        <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">Vérifié</span>
+                        {canReview && <span className="text-[10px] font-medium text-gray-400 uppercase tracking-wide">Vérifié</span>}
                       </div>
                       <table className="w-full text-sm border-collapse">
                         <tbody>
@@ -661,18 +665,19 @@ export function StatementDetailPage() {
                                     >🗑</button>
                                   </td>
                                 )}
+                                {canReview && (
                                 <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
                                   <button
                                     onClick={() => toggleReviewed(item)}
-                                    disabled={!canReview}
-                                    title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                    className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
+                                    title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                    className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
                                   >✓</button>
                                 </td>
+                                )}
                               </tr>,
                               expanded.has(item.id) && (
                                 <tr key={`d${item.id}`}>
-                                  <td colSpan={canEdit ? 4 : 3} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                  <td colSpan={detailColSpan} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                                 </tr>
                               ),
                             ])
@@ -719,18 +724,19 @@ export function StatementDetailPage() {
                                   >🗑</button>
                                 </td>
                               )}
+                              {canReview && (
                               <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
                                 <button
                                   onClick={() => toggleReviewed(item)}
-                                  disabled={!canReview}
-                                  title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
+                                  title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
                                 >✓</button>
                               </td>
+                              )}
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 4 : 3} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={detailColSpan} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
@@ -778,18 +784,19 @@ export function StatementDetailPage() {
                                   >🗑</button>
                                 </td>
                               )}
+                              {canReview && (
                               <td className="px-4 py-3.5 text-center w-12" onClick={e => e.stopPropagation()}>
                                 <button
                                   onClick={() => toggleReviewed(item)}
-                                  disabled={!canReview}
-                                  title={!canReview ? 'Vérification figée' : item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
-                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors disabled:cursor-default ${item.reviewed ? 'bg-emerald-500 text-white' : `border border-gray-300 text-transparent ${canReview ? 'hover:border-emerald-400' : ''}`}`}
+                                  title={item.reviewed ? 'Vérifié — cliquer pour décocher' : 'Marquer comme lu / vérifié'}
+                                  className={`shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full text-[11px] leading-none transition-colors ${item.reviewed ? 'bg-emerald-500 text-white' : 'border border-gray-300 text-transparent hover:border-emerald-400'}`}
                                 >✓</button>
                               </td>
+                              )}
                             </tr>,
                             expanded.has(item.id) && (
                               <tr key={`d${item.id}`}>
-                                <td colSpan={canEdit ? 4 : 3} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
+                                <td colSpan={detailColSpan} className="p-0"><CalcDetail item={item} vat={vat} estimateItems={item.dealProjectId != null ? estimateItemsByProject.get(item.dealProjectId) : undefined} canEdit={canEdit} isEditing={editingItemId === item.id} isPending={editItemMutation.isPending} onStartEdit={() => startEdit(item.id)} onSave={(amount, comment) => editItemMutation.mutate({ itemId: item.id, amount, comment })} onCancel={() => setEditingItemId(null)} /></td>
                               </tr>
                             ),
                           ])}
